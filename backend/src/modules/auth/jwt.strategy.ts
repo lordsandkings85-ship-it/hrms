@@ -31,14 +31,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
    * instead of waiting for the access token to expire.
    */
   async validate(req: any, payload: AccessTokenPayload) {
-    const rawMac = req?.headers?.['x-device-mac'];
-    if (typeof rawMac === 'string' && rawMac.trim() && payload.jti) {
-      const cleanMac = rawMac.trim().slice(0, 64);
-      this.prisma.userSession.updateMany({
-        where: { id: payload.jti, macAddress: null },
-        data: { macAddress: cleanMac },
-      }).catch(() => {});
-    }
     // Tokens minted before the session registry existed cannot be revoked;
     // force a fresh login rather than honouring them.
     if (!payload.jti) {
@@ -48,22 +40,28 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       });
     }
 
-    const [user, session] = await Promise.all([
-      this.prisma.user.findUnique({
-        where: { id: payload.sub },
-        select: {
-          securityBlocked: true,
-          isSuperAdmin: true,
-          companyId: true,
-          roleId: true,
-        },
-      }),
-      this.prisma.userSession.findUnique({
-        where: { id: payload.jti },
-        select: { status: true, userId: true },
-      }),
-    ]);
+    // Run sequentially (1 connection at a time, no unconditional fire-and-forget UPDATE)
+    // so bursts of parallel frontend requests do not exhaust the MySQL pool.
+    const session = await this.prisma.userSession.findUnique({
+      where: { id: payload.jti },
+      select: { status: true, userId: true, macAddress: true },
+    });
+    if (!session || session.status !== 'ACTIVE' || session.userId !== payload.sub) {
+      throw new UnauthorizedException({
+        code: 'SESSION_REVOKED',
+        message: 'This session has been signed out. Please login again.',
+      });
+    }
 
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        securityBlocked: true,
+        isSuperAdmin: true,
+        companyId: true,
+        roleId: true,
+      },
+    });
     if (!user) {
       throw new UnauthorizedException({ code: 'SESSION_REVOKED', message: 'User no longer exists' });
     }
@@ -74,11 +72,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           'Your account has been blocked by the Workora security policy. Please contact your administrator to restore access.',
       });
     }
-    if (!session || session.status !== 'ACTIVE' || session.userId !== payload.sub) {
-      throw new UnauthorizedException({
-        code: 'SESSION_REVOKED',
-        message: 'This session has been signed out. Please login again.',
-      });
+
+    const rawMac = req?.headers?.['x-device-mac'];
+    if (!session.macAddress && typeof rawMac === 'string' && rawMac.trim()) {
+      const cleanMac = rawMac.trim().slice(0, 64);
+      this.prisma.userSession.updateMany({
+        where: { id: payload.jti, macAddress: null },
+        data: { macAddress: cleanMac },
+      }).catch(() => {});
     }
 
     return {
