@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Navigation, Crosshair, Search, Settings2, Save, Camera, X } from 'lucide-react';
+import { MapPin, Navigation, Crosshair, Search, Settings2, Save, Camera } from 'lucide-react';
 import { attendanceApi, attendanceApiExt, employeesApi } from '../../../api/client';
 import { fmtTime12 } from '../../../utils/formatDate';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { useToast } from '../../../components/ui/ToastProvider';
 import { DataTable, Column } from '../../../components/ui/DataTable';
 import { Modal } from '../../../components/ui/Modal';
-import { compressPhoto } from '../../../utils/imageCompressor';
+import { CheckInPhotoCapture } from '../../../components/attendance/CheckInPhotoCapture';
 
 function useIsAdmin() {
   const { user } = useAuthStore();
@@ -390,8 +390,6 @@ function EmployeeGeofence() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [geofenceConfig, setGeofenceConfig] = useState<any>(null);
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const fetchGPS = useCallback(() => {
     if (!navigator.geolocation) { setGpsError('Geolocation not supported'); return; }
@@ -412,21 +410,6 @@ function EmployeeGeofence() {
     attendanceApiExt.getGeofence(myEmpId).then((cfg: any) => { if (cfg && typeof cfg === 'object') setGeofenceConfig(cfg); }).catch(() => setGeofenceConfig(null));
   }, [myEmpId]);
   useEffect(() => { fetchGPS(); }, [fetchGPS]);
-
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setPhotoBusy(true);
-    try {
-      const dataUrl = await compressPhoto(file, 640, 0.72);
-      setPhotoDataUrl(dataUrl || null);
-    } catch {
-      toastError('Could not read the selected photo');
-    } finally {
-      setPhotoBusy(false);
-      if (photoInputRef.current) photoInputRef.current.value = '';
-    }
-  };
 
   const geofenceRadius = geofenceConfig?.geofenceRadius ?? 500;
   const isGeofenceConfigured = !!(geofenceConfig?.geofenceLat && geofenceConfig?.geofenceLng);
@@ -483,33 +466,16 @@ function EmployeeGeofence() {
                </div>
              )}
            </div>
-           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 mb-4 space-y-2">
-             <div className="flex items-center justify-between">
-               <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                 <Camera size={13} /> Check-in Photo (optional)
-               </span>
-               {photoDataUrl && (
-                 <button type="button" onClick={() => setPhotoDataUrl(null)} className="text-[10px] font-bold text-rose-500 flex items-center gap-1">
-                   <X size={11} /> Remove
-                 </button>
-               )}
-             </div>
-             {photoDataUrl ? (
-               <div className="flex items-center gap-3">
-                 <img src={photoDataUrl} alt="Check-in" className="w-12 h-12 rounded-lg object-cover border border-[var(--border)]" />
-                 <span className="text-[11px] text-[var(--text-muted)]">Photo ready and geotagged.</span>
-               </div>
-             ) : (
-               <button
-                 type="button"
-                 onClick={() => photoInputRef.current?.click()}
-                 disabled={photoBusy}
-                 className="w-full py-2 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-emerald-500/50 hover:text-emerald-500 flex items-center justify-center gap-2"
-               >
-                 <Camera size={14} /> {photoBusy ? 'Processing…' : 'Take / Upload Photo'}
-               </button>
-             )}
-             <input ref={photoInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoChange} className="hidden" />
+           <div className="mb-4">
+             <CheckInPhotoCapture
+               value={photoDataUrl}
+               onChange={setPhotoDataUrl}
+               geotagText={
+                 gpsCoords
+                   ? `GPS: ${gpsCoords.lat.toFixed(5)}, ${gpsCoords.lng.toFixed(5)}${gpsAccuracy != null ? ` (±${gpsAccuracy}m)` : ''}`
+                   : undefined
+               }
+             />
            </div>
            <div className="flex gap-2">
              <button onClick={fetchGPS} disabled={gpsLoading} className="flex-1 py-3 border border-[var(--border)] bg-[var(--surface-alt)] rounded-xl text-sm font-bold hover:bg-[var(--surface-hover)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50">

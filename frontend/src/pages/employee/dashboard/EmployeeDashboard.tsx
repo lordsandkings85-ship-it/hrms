@@ -15,6 +15,7 @@ import { useShiftRemaining, fmtShiftHM } from '../../../hooks/useShiftRemaining'
 import { getServerDate, getServerYear, getServerMonth } from '../../../utils/serverTime';
 import { fmtDate, fmt24To12, fmtDateShort, sortPayslipsNewestFirst } from '../../../utils/formatDate';
 import { CheckoutDialog } from '../../../components/attendance/CheckoutDialog';
+import { CheckInDialog } from '../../../components/attendance/CheckInDialog';
 
 const LiveClock = React.memo(function LiveClock() {
    const { now } = useServerTime();
@@ -32,6 +33,7 @@ export default function EmployeeDashboard() {
    const currentMonth = getServerMonth();
    const navigate = useNavigate();
    const [previewingPayslipId, setPreviewingPayslipId] = useState<string | null>(null);
+   const [checkInOpen, setCheckInOpen] = useState(false);
    const [checkoutOpen, setCheckoutOpen] = useState(false);
 
    const { data: salaryStructure } = useQuery({
@@ -124,9 +126,8 @@ export default function EmployeeDashboard() {
    });
 
    const handleCheckIn = () => {
-      if (checkInMutation.isPending || checkedIn || isCheckingIn) return;
-      setIsCheckingIn(true);
-      checkInMutation.mutate();
+      if (checkedIn) return;
+      setCheckInOpen(true);
    };
 
    const checkOutMutation = useMutation({
@@ -616,6 +617,12 @@ export default function EmployeeDashboard() {
             open={!!previewingPayslipId}
             onClose={() => setPreviewingPayslipId(null)}
             payslipId={previewingPayslipId}
+         />
+         <CheckInDialog
+            open={checkInOpen}
+            onClose={() => setCheckInOpen(false)}
+            employeeId={emp.id}
+            todayStatus={todayStatus}
          />
          <CheckoutDialog
             open={checkoutOpen}

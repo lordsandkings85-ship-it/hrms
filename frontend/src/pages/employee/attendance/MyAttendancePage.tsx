@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { 
   Fingerprint, Play, Square, RefreshCw, Send, MapPin, Navigation, AlertTriangle,
-  Camera, X, FileText, Clock
+  FileText, Clock
 } from 'lucide-react';
 import { attendanceApi, attendanceApiExt } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
@@ -12,7 +12,7 @@ import { useToast } from '../../../components/ui/ToastProvider';
 import { getServerNow, getServerDate, getServerYear, getServerMonth, getServerISO } from '../../../utils/serverTime';
 import { useShiftRemaining, fmtShiftHM } from '../../../hooks/useShiftRemaining';
 import { fmtDateShort, fmtTime12, fmt24To12 } from '../../../utils/formatDate';
-import { compressPhoto } from '../../../utils/imageCompressor';
+import { CheckInPhotoCapture } from '../../../components/attendance/CheckInPhotoCapture';
 
 type TabKey = 'checkin' | 'regularize';
 
@@ -53,10 +53,8 @@ export default function MyAttendancePage() {
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
 
-  // Check-in photo (optional, non-blocking)
+  // Check-in photo (live camera or file upload)
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const photoInputRef = useRef<HTMLInputElement>(null);
 
   // Checkout / daily work report
   const [showCheckout, setShowCheckout] = useState(false);
@@ -88,22 +86,6 @@ export default function MyAttendancePage() {
   }, []);
 
   useEffect(() => { fetchGPS(); }, [fetchGPS]);
-
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setPhotoBusy(true);
-    try {
-      // Downscale to a compact JPEG so the data URL stays small in the JSON body.
-      const dataUrl = await compressPhoto(file, 640, 0.72);
-      setPhotoDataUrl(dataUrl || null);
-    } catch {
-      toastError('Could not read the selected photo');
-    } finally {
-      setPhotoBusy(false);
-      if (photoInputRef.current) photoInputRef.current.value = '';
-    }
-  };
 
   const { data: geofenceConfig } = useQuery({
     queryKey: ['geofence-config', myEmpId],
@@ -417,49 +399,18 @@ export default function MyAttendancePage() {
                     : 'Check in to record your shift timings for today.'}
                 </p>
               </div>
-              {/* Optional check-in photo (capture or upload). Never blocks check-in. */}
+              {/* Check-in photo (live camera capture or file upload) */}
               {!isCheckedIn && (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 text-left space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                      <Camera size={13} /> Check-in Photo {todayStatus?.requireCheckInPhoto ? '(required)' : '(optional)'}
-                    </p>
-                    {photoDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setPhotoDataUrl(null)}
-                        className="text-[10px] font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1"
-                      >
-                        <X size={11} /> Remove
-                      </button>
-                    )}
-                  </div>
-                  {photoDataUrl ? (
-                    <div className="flex items-center gap-3">
-                      <img src={photoDataUrl} alt="Check-in" className="w-14 h-14 rounded-lg object-cover border border-[var(--border)]" />
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        Photo captured and geotagged with your GPS location. It will be attached to today's attendance record.
-                      </p>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      disabled={photoBusy}
-                      className="w-full flex items-center justify-center gap-2 py-2 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-indigo-500/50 hover:text-indigo-500 transition-colors disabled:opacity-50"
-                    >
-                      <Camera size={14} /> {photoBusy ? 'Processing photo…' : 'Take / Upload Photo'}
-                    </button>
-                  )}
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handlePhotoChange}
-                    className="hidden"
-                  />
-                </div>
+                <CheckInPhotoCapture
+                  value={photoDataUrl}
+                  onChange={setPhotoDataUrl}
+                  required={!!todayStatus?.requireCheckInPhoto}
+                  geotagText={
+                    gpsCoords
+                      ? `GPS: ${gpsCoords.lat.toFixed(5)}, ${gpsCoords.lng.toFixed(5)}${gpsAccuracy != null ? ` (±${gpsAccuracy}m)` : ''}`
+                      : undefined
+                  }
+                />
               )}
 
               <div>

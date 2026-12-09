@@ -8,6 +8,7 @@ import { StatusBadge } from '../../../components/ui/Badge';
 import { useToast } from '../../../components/ui/ToastProvider';
 import { Modal } from '../../../components/ui/Modal';
 import { CheckoutDialog } from '../../../components/attendance/CheckoutDialog';
+import { CheckInDialog } from '../../../components/attendance/CheckInDialog';
 import { getServerDate } from '../../../utils/serverTime';
 import { fmtDate, fmtTime12 } from '../../../utils/formatDate';
 import AbsentTodayPanel from '../../../components/attendance/AbsentTodayPanel';
@@ -227,6 +228,7 @@ function EmployeeDailyAttendance() {
   const queryClient = useQueryClient();
   const { error: toastError } = useToast();
   const [selectedDate, setSelectedDate] = useState(() => getServerDate());
+  const [checkInOpen, setCheckInOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
 
   const { data: logs, isLoading } = useQuery({
@@ -284,9 +286,9 @@ function EmployeeDailyAttendance() {
             <p className="text-sm text-slate-500 font-medium">Record and track your daily work hours.</p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <button onClick={() => checkInMutation.mutate()} disabled={checkInMutation.isPending || !!activeLog}
+            <button onClick={() => setCheckInOpen(true)} disabled={!!activeLog}
               className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold shadow-sm shadow-indigo-600/20 transition-all">
-              <Fingerprint size={16} /> {checkInMutation.isPending ? 'Logging...' : 'Web Check-In'}
+              <Fingerprint size={16} /> Web Check-In
             </button>
             <button onClick={() => activeLog && setCheckoutOpen(true)} disabled={!activeLog}
               className="flex items-center gap-2 px-5 py-2.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 disabled:opacity-50 disabled:cursor-not-allowed border border-rose-200 dark:border-rose-500/20 rounded-xl font-bold transition-all">
@@ -316,6 +318,12 @@ function EmployeeDailyAttendance() {
           <DataTable columns={columns} data={logs || []} loading={isLoading} keyField="id" />
         </div>
       </div>
+      <CheckInDialog
+        open={checkInOpen}
+        onClose={() => setCheckInOpen(false)}
+        employeeId={empId}
+        todayStatus={todayStatus}
+      />
       <CheckoutDialog
         open={checkoutOpen}
         onClose={() => setCheckoutOpen(false)}
