@@ -180,6 +180,9 @@ export default function HrDashboard() {
                     </Link>
                   </div>
                 </div>
+                <div className="mt-2 text-xs font-semibold flex items-center gap-1.5 text-purple-500">
+                  <Clock size={12} /> {Math.round((((data.widgets as any)?.extraMinutesMonth ?? 0) / 60) * 10) / 10} h extra this month
+                </div>
               </div>
             </div>
 

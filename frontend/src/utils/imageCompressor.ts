@@ -63,6 +63,55 @@ export async function compressImage(
 }
 
 /**
+ * Downscales a photograph (e.g. a check-in selfie/office shot) to a compact JPEG data
+ * URL. Unlike {@link compressImage}, this deliberately exports JPEG — photographs do not
+ * need an alpha channel and PNG would bloat the payload many times over.
+ */
+export async function compressPhoto(
+  file: File,
+  maxDimension = 640,
+  quality = 0.72,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const src = e.target?.result as string;
+      if (!src) return resolve('');
+
+      const img = new Image();
+      img.onload = () => {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(src);
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => resolve(src);
+      img.src = src;
+    };
+    reader.onerror = (err) => reject(err);
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
  * Compresses an existing Base64 data URL if it exceeds reasonable size limits.
  * Always preserves transparency.
  */

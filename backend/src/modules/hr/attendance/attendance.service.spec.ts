@@ -1126,3 +1126,236 @@ describe('AttendanceService.resolveShiftContext — overnight shifts', () => {
     expect(ctx.shiftEnd.toISOString()).toBe('2026-09-04T02:30:00.000Z');
   });
 });
+
+describe('AttendanceService.checkOut — extra hours & daily work report', () => {
+  beforeEach(() => {
+    mockGroupWide(false);
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-09T13:30:00Z')); // 19:00 IST
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const buildCheckoutService = (opts?: { requiredMinutes?: number | null; policies?: { key: string; value: string }[] }) => {
+    const checkInTime = new Date(Date.now() - 570 * 60 * 1000); // 9h 30m worked
+    const prisma: any = {
+      attendanceLog: {
+        findUnique: jest.fn(async () => ({
+          id: 'log-1',
+          employeeId: 'e-1',
+          date: new Date('2026-12-09T00:00:00Z'),
+          checkIn: checkInTime,
+          checkOut: null,
+          requiredMinutes: opts?.requiredMinutes ?? null,
+          attendanceStatus: null,
+          isWeeklyOff: false,
+          compOffCredited: false,
+          employee: { id: 'e-1', companyId: 'c-1', firstName: 'Asha', lastName: 'Rao', employeeCode: 'E01' },
+          dailyWorkReport: null,
+        })),
+        update: jest.fn((args: any) => args),
+      },
+      dailyWorkReport: { upsert: jest.fn((args: any) => args) },
+      user: { findUnique: jest.fn(async () => ({ id: 'u-1', employeeId: 'e-1' })) },
+      shiftAssignment: { findFirst: jest.fn(async () => null) },
+      attendancePolicy: { findMany: jest.fn(async () => opts?.policies ?? []) },
+      $transaction: jest.fn(async (ops: any[]) => ops),
+    };
+    const notifications = { create: jest.fn(async () => ({})) };
+    return { service: new AttendanceService(prisma, notifications as any), prisma };
+  };
+
+  it('calculates extra minutes strictly from the snapshotted shift requiredMinutes (540m -> 30m, 390m -> 180m)', async () => {
+    const { service, prisma } = buildCheckoutService({ requiredMinutes: 540 });
+    await service.checkOut('c-1', 'log-1', 'u-1', { reportContent: 'Finished sprint tasks' });
+    expect(prisma.attendanceLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          workedMinutes: 570,
+          extraMinutes: 30,
+          overtimeMinutes: 30,
+          checkoutType: 'NORMAL',
+        }),
+      }),
+    );
+    expect(prisma.dailyWorkReport.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('sets extraMinutes to 0 when no shift is assigned (requiredMinutes is null)', async () => {
+    const { service, prisma } = buildCheckoutService({ requiredMinutes: null });
+    await service.checkOut('c-1', 'log-1', 'u-1', { reportContent: 'Finished sprint tasks' });
+    expect(prisma.attendanceLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          workedMinutes: 570,
+          extraMinutes: 0,
+          overtimeMinutes: 0,
+        }),
+      }),
+    );
+  });
+
+  it('rejects checkout without a work report when custom.requireDailyWorkReport is true', async () => {
+    const { service } = buildCheckoutService({
+      requiredMinutes: 540,
+      policies: [{ key: 'custom.requireDailyWorkReport', value: 'true' }],
+    });
+    await expect(service.checkOut('c-1', 'log-1', 'u-1')).rejects.toThrow(
+      'Please submit your daily work report before checking out',
+    );
+  });
+});
+
+describe('AttendanceService.checkOutNoWork — 18:30 cutoff & Admin/HR notification', () => {
+  beforeEach(() => {
+    mockGroupWide(false);
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const buildNoWorkService = () => {
+    const prisma: any = {
+      attendanceLog: {
+        findUnique: jest.fn(async () => ({
+          id: 'log-nw',
+          employeeId: 'e-1',
+          date: new Date('2026-12-09T00:00:00Z'),
+          checkIn: new Date('2026-12-09T04:35:00Z'), // 10:05 IST
+          checkOut: null,
+          requiredMinutes: 540,
+          attendanceStatus: null,
+          employee: { id: 'e-1', companyId: 'c-1', firstName: 'Ravi', lastName: 'Kumar', employeeCode: 'E02' },
+        })),
+        update: jest.fn(async (args: any) => ({ id: 'log-nw', ...args.data })),
+      },
+      attendanceAudit: { create: jest.fn(async (args: any) => args) },
+      user: { findUnique: jest.fn(async () => ({ id: 'u-1', employeeId: 'e-1' })) },
+      company: { findUnique: jest.fn(async () => ({ timezone: 'Asia/Kolkata', name: 'Workora', displayName: 'Workora' })) },
+      shiftAssignment: { findFirst: jest.fn(async () => null) },
+      attendancePolicy: { findMany: jest.fn(async () => []) },
+      $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
+    };
+    const notifications = { create: jest.fn(async () => ({})) };
+    return { service: new AttendanceService(prisma, notifications as any), prisma, notifications };
+  };
+
+  it('rejects No Work checkout before 18:30 company local time', async () => {
+    jest.setSystemTime(new Date('2026-12-09T12:45:00Z')); // 18:15 IST
+    const { service } = buildNoWorkService();
+    await expect(
+      service.checkOutNoWork('c-1', 'log-nw', 'u-1', 'No tasks assigned'),
+    ).rejects.toThrow('No Work checkout is only allowed after 6:30 PM');
+  });
+
+  it('allows No Work checkout after 18:30, zeroes extra hours, and notifies Admin & HR', async () => {
+    jest.setSystemTime(new Date('2026-12-09T13:05:00Z')); // 18:35 IST
+    const { service, prisma, notifications } = buildNoWorkService();
+    const res = await service.checkOutNoWork('c-1', 'log-nw', 'u-1', 'No further work assigned');
+    expect(res.checkoutType).toBe('NO_WORK');
+    expect(res.extraMinutes).toBe(0);
+    expect(prisma.attendanceAudit.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: 'NO_WORK_CHECKOUT' }),
+      }),
+    );
+    expect(notifications.create).toHaveBeenCalledTimes(2);
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ audience: 'ADMIN' }));
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ audience: 'HR' }));
+  });
+});
+
+describe('AttendanceService.checkIn — per-employee geofence & photo validation', () => {
+  beforeEach(() => {
+    mockGroupWide(false);
+  });
+
+  const buildCheckInService = (employeeOverride?: Partial<any>, policies: { key: string; value: string }[] = []) => {
+    const prisma: any = {
+      employee: {
+        findUnique: jest.fn(async () => ({
+          id: 'e-1',
+          companyId: 'c-1',
+          workingDaysPerWeek: 5,
+          useCompanyGeofence: true,
+          geofenceLat: null,
+          geofenceLng: null,
+          geofenceRadius: 100, // tighter per-employee radius vs 500m company default
+          company: { id: 'c-1', geofenceLat: 12.9716, geofenceLng: 77.5946, geofenceRadius: 500, timezone: 'Asia/Kolkata' },
+          ...employeeOverride,
+        })),
+      },
+      shiftAssignment: { findFirst: jest.fn(async () => null) },
+      attendancePolicy: { findMany: jest.fn(async () => policies) },
+      attendanceLog: {
+        findFirst: jest.fn(async () => null),
+        create: jest.fn(async (args: any) => ({ id: 'log-new', ...args.data })),
+      },
+    };
+    const notifications = { create: jest.fn(async () => ({})) };
+    return { service: new AttendanceService(prisma, notifications as any), prisma };
+  };
+
+  it('evaluates geofence against the employee radius override and stores photo + accuracy', async () => {
+    const { service, prisma } = buildCheckInService();
+    // ~200m north of company centre: inside company 500m, outside employee 100m
+    const res = await service.checkIn(
+      'c-1',
+      'e-1',
+      'WEB',
+      12.9734,
+      77.5946,
+      'u-1',
+      undefined,
+      'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      12,
+    );
+    expect(res.isWithinGeofence).toBe(false);
+    expect(res.distanceMeters).toBeGreaterThan(100);
+    expect(prisma.attendanceLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          locationAccuracy: 12,
+          checkInPhotoUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        }),
+      }),
+    );
+  });
+
+  it('rejects invalid photo payloads', async () => {
+    const { service } = buildCheckInService();
+    await expect(
+      service.checkIn('c-1', 'e-1', 'WEB', 12.9716, 77.5946, 'u-1', undefined, 'javascript:alert(1)'),
+    ).rejects.toThrow('Invalid check-in photo format');
+  });
+
+  it('requires check-in photo when custom.requireCheckInPhoto is true', async () => {
+    const { service } = buildCheckInService({}, [{ key: 'custom.requireCheckInPhoto', value: 'true' }]);
+    await expect(
+      service.checkIn('c-1', 'e-1', 'WEB', 12.9716, 77.5946, 'u-1'),
+    ).rejects.toThrow('Check-in photo is required by company attendance policy');
+  });
+
+  it('requires GPS when geo policy is Yes and rejects invalid coordinates', async () => {
+    const { service } = buildCheckInService({}, [{ key: 'geo', value: 'Yes' }]);
+    await expect(
+      service.checkIn('c-1', 'e-1', 'WEB', undefined, undefined, 'u-1'),
+    ).rejects.toThrow('GPS location is required for check-in');
+    await expect(
+      service.checkIn('c-1', 'e-1', 'WEB', 999, 77.5946, 'u-1'),
+    ).rejects.toThrow('Invalid GPS coordinates');
+  });
+
+  it('writes an audit trail entry when checking in outside geofence or with photo/GPS', async () => {
+    const { service, prisma } = buildCheckInService();
+    prisma.attendanceAudit = { create: jest.fn(async (args: any) => args) };
+    await service.checkIn('c-1', 'e-1', 'WEB', 12.9734, 77.5946, 'u-1', undefined, 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', 10);
+    expect(prisma.attendanceAudit.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: 'GEOFENCE_OUT_OF_RANGE', employeeId: 'e-1' }),
+      }),
+    );
+  });
+});

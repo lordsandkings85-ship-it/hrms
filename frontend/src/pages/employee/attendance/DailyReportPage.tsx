@@ -1,13 +1,19 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Calendar, Filter, Search } from 'lucide-react';
+import { FileText, Calendar, Filter, Search, Camera } from 'lucide-react';
 import { DataTable, Column } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
 import { attendanceApi } from '../../../api/client';
 import { getServerNow, getServerDate } from '../../../utils/serverTime';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { Spinner } from '../../../components/ui/Spinner';
 import { fmtTime12 } from '../../../utils/formatDate';
 import AbsentTodayPanel from '../../../components/attendance/AbsentTodayPanel';
+
+function fmtExtra(mins?: number | null) {
+  if (!mins || mins <= 0) return '--';
+  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+}
 
 function useIsAdmin() {
   const { user } = useAuthStore();
@@ -34,6 +40,7 @@ function AdminDailyReport() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [previewRow, setPreviewRow] = useState<any | null>(null);
 
   const { data: logs, isLoading } = useQuery({
     queryKey: ['attendance-daily-report-admin'],
@@ -62,6 +69,44 @@ function AdminDailyReport() {
     { key: 'in', header: 'Check In', render: (row: any) => <span className="font-mono text-xs text-emerald-500">{fmtTime(row.checkIn)}</span> },
     { key: 'out', header: 'Check Out', render: (row: any) => <span className="font-mono text-xs text-rose-500">{fmtTime(row.checkOut)}</span> },
     { key: 'total', header: 'Hours', render: (row: any) => <span className="font-mono text-xs font-bold text-[var(--text-primary)]">{fmtDuration(row.checkIn, row.checkOut)}</span> },
+    { key: 'extra', header: 'Extra Hours', render: (row: any) => (
+      <span className={`font-mono text-xs font-bold ${row.extraMinutes ? 'text-purple-500' : 'text-slate-400'}`}>
+        {row.checkOut ? fmtExtra(row.extraMinutes) : '--'}
+      </span>
+    )},
+    { key: 'checkoutType', header: 'Checkout', render: (row: any) => (
+      <div>
+        <span className={`text-[10px] px-2 py-0.5 rounded border font-bold uppercase tracking-wider ${
+          row.checkoutType === 'NO_WORK'
+            ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
+            : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+        }`}>{row.checkoutType === 'NO_WORK' ? 'No Work' : 'Normal'}</span>
+        {row.noWorkReason && <p className="text-[10px] text-[var(--text-muted)] mt-0.5 max-w-[160px] truncate" title={row.noWorkReason}>{row.noWorkReason}</p>}
+      </div>
+    )},
+    { key: 'workReport', header: 'Daily Work Report', render: (row: any) => (
+      row.dailyWorkReport?.content ? (
+        <button
+          type="button"
+          onClick={() => setPreviewRow(row)}
+          className="text-left text-xs text-[var(--text-primary)] hover:text-indigo-500 max-w-[220px] line-clamp-2"
+          title="Click to read full report"
+        >
+          {row.dailyWorkReport.content}
+        </button>
+      ) : <span className="text-xs text-[var(--text-muted)]">--</span>
+    )},
+    { key: 'photo', header: 'Photo', render: (row: any) => (
+      row.checkInPhotoUrl ? (
+        <button
+          type="button"
+          onClick={() => setPreviewRow(row)}
+          className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline"
+        >
+          <Camera size={12} /> View
+        </button>
+      ) : <span className="text-xs text-[var(--text-muted)]">--</span>
+    )},
     { key: 'method', header: 'Method', render: (log: any) => <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 capitalize">{log.method || 'WEB'}</span> },
     { key: 'status', header: 'Status', render: (row: any) => (
       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
@@ -126,6 +171,36 @@ function AdminDailyReport() {
           <DataTable columns={columns} data={filtered} loading={false} keyField="id" />
         )}
       </div>
+
+      <Modal open={!!previewRow} onClose={() => setPreviewRow(null)} title="Attendance Details">
+        {previewRow && (
+          <div className="space-y-4 text-xs">
+            <div className="font-bold text-sm text-[var(--text-primary)]">
+              {previewRow.employee?.firstName} {previewRow.employee?.lastName} ({previewRow.employee?.employeeCode})
+            </div>
+            {previewRow.checkInPhotoUrl && (
+              <div>
+                <div className="text-[10px] font-bold uppercase text-[var(--text-muted)] mb-1">Check-In Photo</div>
+                <img src={previewRow.checkInPhotoUrl} alt="Check-in" className="max-h-64 rounded-xl border border-[var(--border)] object-contain" />
+              </div>
+            )}
+            {previewRow.dailyWorkReport?.content && (
+              <div>
+                <div className="text-[10px] font-bold uppercase text-[var(--text-muted)] mb-1">Daily Work Report</div>
+                <p className="whitespace-pre-wrap bg-[var(--surface-alt)] p-3 rounded-lg border border-[var(--border)] text-[var(--text-primary)]">
+                  {previewRow.dailyWorkReport.content}
+                </p>
+              </div>
+            )}
+            {previewRow.noWorkReason && (
+              <div>
+                <div className="text-[10px] font-bold uppercase text-[var(--text-muted)] mb-1">No Work Reason</div>
+                <p className="bg-amber-500/10 text-amber-600 dark:text-amber-400 p-2.5 rounded-lg">{previewRow.noWorkReason}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -137,6 +212,7 @@ function EmployeeDailyReport() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [selectedReport, setSelectedReport] = useState<any | null>(null);
 
   const { data: logs = [], isLoading } = useQuery({
     queryKey: ['attendance-daily-report', myEmpId, from, to],
@@ -160,6 +236,11 @@ function EmployeeDailyReport() {
     in: fmtTime(l.checkIn),
     out: fmtTime(l.checkOut),
     total: fmtDuration(l.checkIn, l.checkOut),
+    extra: l.checkOut ? fmtExtra(l.extraMinutes) : '--',
+    hasExtra: !!l.extraMinutes && !!l.checkOut,
+    checkoutType: l.checkoutType || 'NORMAL',
+    noWorkReason: l.noWorkReason || null,
+    workReport: l.dailyWorkReport?.content || '',
     status: l.status === 'absent' ? 'Absent'
       : l.status === 'half_day' ? 'Half Day'
       : l.status === 'late' ? 'Late'
@@ -173,6 +254,28 @@ function EmployeeDailyReport() {
     { key: 'in', header: 'First In', render: (row: any) => <span className="font-mono text-xs text-emerald-500">{row.in}</span> },
     { key: 'out', header: 'Last Out', render: (row: any) => <span className="font-mono text-xs text-rose-500">{row.out}</span> },
     { key: 'total', header: 'Total Hours', render: (row: any) => <span className="font-mono text-xs font-bold text-[var(--text-primary)]">{row.total}</span> },
+    { key: 'extra', header: 'Extra Hours', render: (row: any) => (
+      <span className={`font-mono text-xs font-bold ${row.hasExtra ? 'text-purple-500' : 'text-slate-400'}`}>{row.extra}</span>
+    )},
+    { key: 'checkoutType', header: 'Checkout', render: (row: any) => (
+      <span className={`text-[10px] px-2 py-0.5 rounded border font-bold uppercase tracking-wider ${
+        row.checkoutType === 'NO_WORK'
+          ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
+          : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+      }`}>{row.checkoutType === 'NO_WORK' ? 'No Work' : 'Normal'}</span>
+    )},
+    { key: 'workReport', header: 'Daily Work Report', render: (row: any) => (
+      row.workReport ? (
+        <button
+          type="button"
+          onClick={() => setSelectedReport(row)}
+          className="text-left text-xs text-[var(--text-primary)] hover:text-indigo-500 max-w-[260px] line-clamp-2"
+          title="Click to view full report"
+        >
+          {row.workReport}
+        </button>
+      ) : <span className="text-xs text-[var(--text-muted)]">--</span>
+    )},
     { key: 'status', header: 'Status', render: (row: any) => (
       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
         row.actualStatus === 'absent' ? 'bg-rose-500/10 text-rose-500' :
@@ -231,6 +334,20 @@ function EmployeeDailyReport() {
           <DataTable columns={columns} data={rows} loading={false} keyField="id" />
         )}
       </div>
+
+      <Modal open={!!selectedReport} onClose={() => setSelectedReport(null)} title="Daily Work Report">
+        {selectedReport && (
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between text-[var(--text-muted)]">
+              <span className="font-mono font-bold text-[var(--text-primary)]">{selectedReport.date}</span>
+              <span>Worked: {selectedReport.total} · Extra: {selectedReport.extra}</span>
+            </div>
+            <p className="whitespace-pre-wrap bg-[var(--surface-alt)] p-3 rounded-lg border border-[var(--border)] text-[var(--text-primary)]">
+              {selectedReport.workReport}
+            </p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

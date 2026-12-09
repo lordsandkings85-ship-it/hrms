@@ -50,6 +50,16 @@ export function getNotificationTargetUrl(notif: Notification, user?: UserProfile
     return isAdminOrHr ? '/announcements' : '/announcements/company';
   }
 
+  // No-Work Checkout & Attendance Log Alerts
+  if (
+    refType === 'ATTENDANCE_LOG' ||
+    type === 'ATTENDANCE_NO_WORK_CHECKOUT' ||
+    (notif as any).notifType === 'ATTENDANCE_NO_WORK_CHECKOUT' ||
+    text.includes('no work')
+  ) {
+    return isAdminOrHr || canApprove ? '/attendance/work-reports' : '/attendance/daily';
+  }
+
   // Permission Requests & Decisions
   if (refType === 'PERMISSION_REQUEST' || type === 'PERMISSION' || text.includes('permission')) {
     const isApprovalNotice = (audience === 'HR' || audience === 'MANAGER' || canApprove) &&

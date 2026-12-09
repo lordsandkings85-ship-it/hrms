@@ -1,16 +1,18 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { 
-  Fingerprint, Play, Square, RefreshCw, Send, MapPin, Navigation, AlertTriangle
+  Fingerprint, Play, Square, RefreshCw, Send, MapPin, Navigation, AlertTriangle,
+  Camera, X, FileText, Clock
 } from 'lucide-react';
 import { attendanceApi, attendanceApiExt } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/ToastProvider';
-import { getServerDate, getServerYear, getServerMonth, getServerISO } from '../../../utils/serverTime';
+import { getServerNow, getServerDate, getServerYear, getServerMonth, getServerISO } from '../../../utils/serverTime';
 import { useShiftRemaining, fmtShiftHM } from '../../../hooks/useShiftRemaining';
 import { fmtDateShort, fmtTime12, fmt24To12 } from '../../../utils/formatDate';
+import { compressPhoto } from '../../../utils/imageCompressor';
 
 type TabKey = 'checkin' | 'regularize';
 
@@ -47,14 +49,39 @@ export default function MyAttendancePage() {
 
   // GPS Geolocation state
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
+
+  // Check-in photo (optional, non-blocking)
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  // Checkout / daily work report
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [reportContent, setReportContent] = useState('');
+  const [noWorkReason, setNoWorkReason] = useState('');
+  const [nowTick, setNowTick] = useState(() => getServerNow());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(getServerNow()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  // 18:30 is the mandatory No-Work cutoff (server re-checks this in company timezone).
+  const noWorkCutoffMinutes = 18 * 60 + 30;
+  const currentMinutes = nowTick.getHours() * 60 + nowTick.getMinutes();
 
   const fetchGPS = useCallback(() => {
     if (!navigator.geolocation) { setGpsError('Geolocation not supported'); return; }
     setGpsLoading(true); setGpsError(null);
     navigator.geolocation.getCurrentPosition(
-      (pos) => { setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }); setGpsLoading(false); },
+      (pos) => {
+        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null);
+        setGpsLoading(false);
+      },
       (err) => { setGpsError(err.message || 'Location access denied'); setGpsLoading(false); },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -62,9 +89,26 @@ export default function MyAttendancePage() {
 
   useEffect(() => { fetchGPS(); }, [fetchGPS]);
 
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      // Downscale to a compact JPEG so the data URL stays small in the JSON body.
+      const dataUrl = await compressPhoto(file, 640, 0.72);
+      setPhotoDataUrl(dataUrl || null);
+    } catch {
+      toastError('Could not read the selected photo');
+    } finally {
+      setPhotoBusy(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
   const { data: geofenceConfig } = useQuery({
-    queryKey: ['geofence-config'],
-    queryFn: () => attendanceApiExt.getGeofence(),
+    queryKey: ['geofence-config', myEmpId],
+    queryFn: () => attendanceApiExt.getGeofence(myEmpId || undefined),
+    enabled: !!myEmpId,
   });
 
   const geofenceRadius = geofenceConfig?.geofenceRadius ?? 500;
@@ -131,6 +175,17 @@ export default function MyAttendancePage() {
     refetchInterval: 60_000
   });
 
+  const isNoWorkAllowed =
+    typeof todayStatus?.noWorkAllowed === 'boolean'
+      ? todayStatus.noWorkAllowed || currentMinutes >= noWorkCutoffMinutes
+      : currentMinutes >= noWorkCutoffMinutes;
+
+  useEffect(() => {
+    if (todayStatus?.todayReport?.content && !reportContent) {
+      setReportContent(todayStatus.todayReport.content);
+    }
+  }, [todayStatus?.todayReport?.content]);
+
   const liveRemaining = useShiftRemaining(todayStatus) ?? todayStatus?.remainingMinutes ?? null;
 
 
@@ -144,28 +199,51 @@ export default function MyAttendancePage() {
     mutationFn: () => attendanceApi.checkIn({ 
       employeeId: myEmpId, 
       method: 'WEB',
-      ...(gpsCoords ? { lat: gpsCoords.lat, lng: gpsCoords.lng } : {})
+      ...(gpsCoords ? { lat: gpsCoords.lat, lng: gpsCoords.lng } : {}),
+      ...(gpsAccuracy != null ? { locationAccuracy: gpsAccuracy } : {}),
+      ...(photoDataUrl ? { photoUrl: photoDataUrl } : {}),
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['attendance-today', myEmpId] });
       queryClient.invalidateQueries({ queryKey: ['attendance-history', myEmpId] });
       queryClient.invalidateQueries({ queryKey: ['attendance-summary', myEmpId] });
       queryClient.invalidateQueries({ queryKey: ['attendance-today-status', myEmpId] });
+      setPhotoDataUrl(null);
       toastSuccess('Successfully Checked In');
     },
     onError: (err: any) => toastError(err.message || 'Failed to check in'),
   });
 
+  const invalidateAttendance = () => {
+    queryClient.invalidateQueries({ queryKey: ['attendance-today', myEmpId] });
+    queryClient.invalidateQueries({ queryKey: ['attendance-history', myEmpId] });
+    queryClient.invalidateQueries({ queryKey: ['attendance-summary', myEmpId] });
+    queryClient.invalidateQueries({ queryKey: ['attendance-today-status', myEmpId] });
+    queryClient.invalidateQueries({ queryKey: ['my-daily-work-reports', myEmpId] });
+  };
+
   const checkOutMutation = useMutation({
-    mutationFn: (logId: string) => attendanceApi.checkOut(logId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['attendance-today', myEmpId] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-history', myEmpId] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-summary', myEmpId] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-today-status', myEmpId] });
-      toastSuccess('Successfully Checked Out');
+    mutationFn: ({ logId, report }: { logId: string; report?: string }) =>
+      attendanceApi.checkOut(logId, report?.trim() ? { reportContent: report.trim() } : undefined),
+    onSuccess: (_data, vars) => {
+      invalidateAttendance();
+      setShowCheckout(false);
+      setReportContent('');
+      toastSuccess(vars.report?.trim() ? 'Checked out — daily work report saved' : 'Successfully Checked Out');
     },
     onError: (err: any) => toastError(err.message || 'Failed to check out'),
+  });
+
+  const noWorkCheckoutMutation = useMutation({
+    mutationFn: ({ logId, reason }: { logId: string; reason: string }) =>
+      attendanceApi.checkOutNoWork(logId, reason),
+    onSuccess: () => {
+      invalidateAttendance();
+      setShowCheckout(false);
+      setNoWorkReason('');
+      toastSuccess('No Work checkout recorded. Admin & HR have been notified.');
+    },
+    onError: (err: any) => toastError(err.message || 'No Work checkout failed'),
   });
 
   const regularizeMutation = useMutation({
@@ -260,11 +338,11 @@ export default function MyAttendancePage() {
                 </>}
                 {!gpsLoading && !gpsError && isWithinGeofence === true && <>
                   <p className="text-sm font-bold text-emerald-500">Inside Geofence ✓</p>
-                  <p className="text-xs text-[var(--text-muted)]">{Math.round(geoDistance!)}m from office ({geofenceRadius}m radius)</p>
+                  <p className="text-xs text-[var(--text-muted)]">{Math.round(geoDistance!)}m from office ({geofenceRadius}m radius){gpsAccuracy != null ? ` · ±${gpsAccuracy}m GPS` : ''}</p>
                 </>}
                 {!gpsLoading && !gpsError && isWithinGeofence === false && <>
                   <p className="text-sm font-bold text-amber-500">Outside Geofence ⚠</p>
-                  <p className="text-xs text-[var(--text-muted)]">{Math.round(geoDistance!)}m from office (max {geofenceRadius}m) — punch will be flagged</p>
+                  <p className="text-xs text-[var(--text-muted)]">{Math.round(geoDistance!)}m from office (max {geofenceRadius}m){gpsAccuracy != null ? ` · ±${gpsAccuracy}m GPS` : ''} — punch will be flagged</p>
                 </>}
                 {!gpsLoading && !gpsError && !isGeofenceConfigured && <>
                   <p className="text-sm font-semibold text-[var(--text-muted)]">Geofence not configured</p>
@@ -311,6 +389,11 @@ export default function MyAttendancePage() {
                         {String(todayStatus.attendanceStatus).replace(/_/g, ' ')}
                       </span>
                     )}
+                    {(todayStatus.extraMinutes ?? 0) > 0 && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-500">
+                        Extra +{fmtShiftHM(todayStatus.extraMinutes)}
+                      </span>
+                    )}
                   </div>
                   {todayStatus.attendanceStatus === 'OFF_DAY_OR_INCOMPLETE' && todayStatus.checkOut && (
                     <button
@@ -334,14 +417,58 @@ export default function MyAttendancePage() {
                     : 'Check in to record your shift timings for today.'}
                 </p>
               </div>
+              {/* Optional check-in photo (capture or upload). Never blocks check-in. */}
+              {!isCheckedIn && (
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 text-left space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                      <Camera size={13} /> Check-in Photo {todayStatus?.requireCheckInPhoto ? '(required)' : '(optional)'}
+                    </p>
+                    {photoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoDataUrl(null)}
+                        className="text-[10px] font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1"
+                      >
+                        <X size={11} /> Remove
+                      </button>
+                    )}
+                  </div>
+                  {photoDataUrl ? (
+                    <div className="flex items-center gap-3">
+                      <img src={photoDataUrl} alt="Check-in" className="w-14 h-14 rounded-lg object-cover border border-[var(--border)]" />
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Photo captured and geotagged with your GPS location. It will be attached to today's attendance record.
+                      </p>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      disabled={photoBusy}
+                      className="w-full flex items-center justify-center gap-2 py-2 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-indigo-500/50 hover:text-indigo-500 transition-colors disabled:opacity-50"
+                    >
+                      <Camera size={14} /> {photoBusy ? 'Processing photo…' : 'Take / Upload Photo'}
+                    </button>
+                  )}
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePhotoChange}
+                    className="hidden"
+                  />
+                </div>
+              )}
+
               <div>
                 {isCheckedIn ? (
                   <button
-                    onClick={() => checkOutMutation.mutate(activeLog.id)}
-                    disabled={checkOutMutation.isPending}
+                    onClick={() => setShowCheckout((v) => !v)}
                     className="w-full flex items-center justify-center gap-2 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-sm font-medium transition-all shadow-lg shadow-red-500/20"
                   >
-                    <Square size={16} /> Check Out Now
+                    <Square size={16} /> {showCheckout ? 'Close Checkout' : 'Check Out Now'}
                   </button>
                 ) : (
                   <button
@@ -354,6 +481,59 @@ export default function MyAttendancePage() {
                 )}
               </div>
             </div>
+
+            {/* Checkout panel: daily work report + No-Work checkout */}
+            {isCheckedIn && showCheckout && (
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                    <FileText size={15} className="text-indigo-500" /> Daily Work Report <span className="text-rose-500">*</span>
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-1 mb-2">
+                    Describe the work you completed today (required for normal checkout). It is stored with your checkout and visible to HR/Admin.
+                  </p>
+                  <textarea
+                    rows={4}
+                    value={reportContent}
+                    onChange={(e) => setReportContent(e.target.value)}
+                    placeholder="e.g. Completed onboarding docs for 3 candidates; reviewed payroll variance report; client follow-ups…"
+                    className="w-full bg-[var(--surface-alt)] text-sm text-[var(--text-primary)] px-3 py-2 rounded-lg border border-[var(--border)] focus:outline-none resize-none"
+                  />
+                </div>
+                <button
+                  onClick={() => activeLog && checkOutMutation.mutate({ logId: activeLog.id, report: reportContent })}
+                  disabled={checkOutMutation.isPending || reportContent.trim().length < 3}
+                  title={reportContent.trim().length < 3 ? 'Enter your daily work report before checking out' : 'Submit report and check out'}
+                  className="w-full flex items-center justify-center gap-2 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Square size={16} /> {checkOutMutation.isPending ? 'Checking out…' : 'Submit Report & Check Out'}
+                </button>
+
+                <div className="border-t border-[var(--border)] pt-4 space-y-2">
+                  <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                    <Clock size={15} className="text-amber-500" /> No Work Checkout
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Use this only if you had no assigned work for the rest of the day. Available after 18:30; Admin and HR are notified.
+                  </p>
+                  <input
+                    type="text"
+                    value={noWorkReason}
+                    onChange={(e) => setNoWorkReason(e.target.value)}
+                    placeholder="Short reason (required)"
+                    className="w-full bg-[var(--surface-alt)] text-sm text-[var(--text-primary)] px-3 py-2 rounded-lg border border-[var(--border)] focus:outline-none"
+                  />
+                  <button
+                    onClick={() => activeLog && noWorkCheckoutMutation.mutate({ logId: activeLog.id, reason: noWorkReason })}
+                    disabled={!isNoWorkAllowed || noWorkReason.trim().length < 3 || noWorkCheckoutMutation.isPending}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 bg-amber-500 hover:bg-amber-400 text-white rounded-xl text-sm font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                    title={isNoWorkAllowed ? 'Record a No Work checkout' : 'No Work checkout is allowed only after 6:30 PM'}
+                  >
+                    <AlertTriangle size={15} /> {isNoWorkAllowed ? 'No Work — Check Out' : 'No Work Checkout after 18:30'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

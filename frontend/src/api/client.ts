@@ -457,12 +457,25 @@ export const employeesApi = {
 };
 
 export const attendanceApi = {
-  checkIn: (data: { employeeId: string; method: string; lat?: number; lng?: number; macAddress?: string }) => {
+  checkIn: (data: {
+    employeeId: string;
+    method: string;
+    lat?: number;
+    lng?: number;
+    macAddress?: string;
+    /** Compressed data-URL photo captured at check-in (optional). */
+    photoUrl?: string;
+    /** GPS accuracy reported by the browser, in metres (optional). */
+    locationAccuracy?: number;
+  }) => {
     const mac = data.macAddress || getDeviceContext().macAddress;
     return api<any>('/attendance/check-in', { method: 'POST', body: JSON.stringify({ ...data, ...(mac ? { macAddress: mac } : {}) }) });
   },
-  checkOut: (logId: string) =>
-    api<any>(`/attendance/check-out/${logId}`, { method: 'POST' }),
+  checkOut: (logId: string, data?: { reportContent?: string; lat?: number; lng?: number }) =>
+    api<any>(`/attendance/check-out/${logId}`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
+  /** "No Work" checkout — allowed only after 18:30 and notifies Admin + HR. */
+  checkOutNoWork: (logId: string, reason: string) =>
+    api<any>(`/attendance/check-out-no-work/${logId}`, { method: 'POST', body: JSON.stringify({ reason }) }),
   manualPunch: (data: { employeeId: string; date: string; time: string; type: 'IN' | 'OUT'; reason: string }) =>
     api<any>('/attendance/manual', { method: 'POST', body: JSON.stringify(data) }),
   list: (employeeId: string, from?: string, to?: string) => {
@@ -1101,7 +1114,51 @@ export const exitApi = {
 export const attendanceApiExt = {
   setGeofence: (data: { lat: number; lng: number; radius: number }) =>
     api<any>('/attendance/geofence', { method: 'POST', body: JSON.stringify(data) }),
-  getGeofence: () => api<any>('/attendance/geofence'),
+  getGeofence: (employeeId?: string) => {
+    const qs = new URLSearchParams();
+    if (employeeId) qs.set('employeeId', employeeId);
+    return api<any>(`/attendance/geofence?${qs.toString()}`);
+  },
+  getEmployeeGeofence: (employeeId: string) =>
+    api<any>(`/attendance/geofence/employee/${employeeId}`),
+  setEmployeeGeofence: (
+    employeeId: string,
+    data: { lat?: number | null; lng?: number | null; radius?: number | null; useCompanyGeofence?: boolean },
+  ) =>
+    api<any>(`/attendance/geofence/employee/${employeeId}`, { method: 'POST', body: JSON.stringify(data) }),
+  setEmployeeGeofenceBulk: (
+    data: { employeeIds: string[]; lat?: number | null; lng?: number | null; radius?: number | null; useCompanyGeofence?: boolean },
+  ) =>
+    api<any>('/attendance/geofence/employees/bulk', { method: 'POST', body: JSON.stringify(data) }),
+
+  // ---- Daily work reports -------------------------------------------------
+  submitDailyReport: (data: { employeeId: string; content: string; date?: string; attendanceLogId?: string }) =>
+    api<any>('/attendance/daily-report', { method: 'POST', body: JSON.stringify(data) }),
+  myDailyReports: (params: { from?: string; to?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    return api<any[]>(`/attendance/daily-report/my?${qs.toString()}`);
+  },
+  listDailyReports: (params: {
+    employeeId?: string;
+    departmentId?: string;
+    from?: string;
+    to?: string;
+    search?: string;
+    checkoutType?: string;
+  } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.employeeId) qs.set('employeeId', params.employeeId);
+    if (params.departmentId) qs.set('departmentId', params.departmentId);
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    if (params.search) qs.set('search', params.search);
+    if (params.checkoutType) qs.set('checkoutType', params.checkoutType);
+    return api<any[]>(`/attendance/daily-report?${qs.toString()}`);
+  },
+  getDailyReport: (id: string) => api<any>(`/attendance/daily-report/${id}`),
+
   getMonthlySummary: (employeeId: string, year?: number, month?: number) => {
     const qs = new URLSearchParams();
     if (year) qs.set('year', String(year));

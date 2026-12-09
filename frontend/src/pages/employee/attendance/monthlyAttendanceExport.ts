@@ -27,6 +27,8 @@ export interface MonthlySummaryRow {
   absent: number;
   holidays?: number;
   totalOvertimeMins?: number;
+  /** Shift-based extra minutes (worked beyond the assigned shift duration). */
+  totalExtraMins?: number;
   reconciles?: boolean;
 }
 
@@ -61,6 +63,7 @@ export const SUMMARY_EXPORT_COLUMNS: ExcelColumn[] = [
   { header: 'Total Working Days', key: 'totalWorkingDays', width: 18, type: 'number' },
   { header: 'Paid Holidays', key: 'paidHolidays', width: 13, type: 'number' },
   { header: 'Present', key: 'present', width: 11, type: 'number' },
+  { header: 'Extra Hours', key: 'extraHours', width: 13, type: 'number' },
   { header: 'Late', key: 'late', width: 11, type: 'number' },
   { header: 'Late → LOP', key: 'lateLop', width: 12, type: 'number' },
   { header: 'Half Days', key: 'halfDay', width: 12, type: 'number' },
@@ -75,7 +78,7 @@ export const DAY_DETAIL_COLUMNS: ExcelColumn[] = [
   { header: 'Check In', key: 'checkIn', width: 12 },
   { header: 'Check Out', key: 'checkOut', width: 12 },
   { header: 'Hours', key: 'hours', width: 10 },
-  { header: 'Overtime (hrs)', key: 'overtime', width: 14, type: 'number' },
+  { header: 'Extra (hrs)', key: 'extra', width: 14, type: 'number' },
   { header: 'Method', key: 'method', width: 14 },
   { header: 'Permission', key: 'permission', width: 14 },
 ];
@@ -84,7 +87,8 @@ export const SUMMARY_FOOTNOTE =
   'Total Working Days includes configured paid holidays. Paid Holidays are paid working days that need no punch; '
   + 'Half Days counts 0.5 per half day (half-day leave, or an incomplete shift once checked out). On Leave counts whole '
   + 'working days only. Absent is derived as Total Working Days minus the other categories, so the row reconciles to the total. '
-  + 'Late → LOP counts the lates beyond the monthly allowance (default 6) — each is a half-day LOP in payroll, but still a worked/late day above.';
+  + 'Late → LOP counts the lates beyond the monthly allowance (default 6) — each is a half-day LOP in payroll, but still a worked/late day above. '
+  + 'Extra Hours are the minutes worked beyond the assigned shift duration (per the shift snapshotted at check-in), not a fixed 8/9-hour rule.';
 
 export const monthLabel = (month: number, year: number) =>
   `${new Date(0, month - 1).toLocaleString('default', { month: 'long' })} ${year}`;
@@ -110,6 +114,7 @@ export const summaryExportRow = (r: MonthlySummaryRow, month: number, year: numb
   totalWorkingDays: r.totalWorkingDays,
   paidHolidays: r.paidHolidays ?? r.holidays ?? 0,
   present: r.present,
+  extraHours: r.totalExtraMins ? Math.round((r.totalExtraMins / 60) * 10) / 10 : 0,
   late: r.late,
   lateLop: r.lateLop ?? 0,
   halfDay: r.halfDay,
@@ -149,7 +154,7 @@ export const dayDetailRow = (log: any, permissions: DayPermission[] = []) => {
     checkIn: log.checkIn ? fmtTime12(log.checkIn) : '',
     checkOut: log.checkOut ? fmtTime12(log.checkOut) : '',
     hours: fmtDuration(log.checkIn, log.checkOut),
-    overtime: log.overtimeMinutes ? Math.round((log.overtimeMinutes / 60) * 10) / 10 : 0,
+    extra: log.extraMinutes ? Math.round((log.extraMinutes / 60) * 10) / 10 : 0,
     // Only a punched day has a clock-in method; leave/absent/holiday days must not claim "WEB".
     method: log.method || (punched ? 'WEB' : ''),
     permission: perm ? `${perm.fromTime ?? ''}${perm.toTime ? `-${perm.toTime}` : ''}` : '',

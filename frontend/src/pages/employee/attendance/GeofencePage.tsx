@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Navigation, Crosshair, Search } from 'lucide-react';
-import { attendanceApi, attendanceApiExt } from '../../../api/client';
+import { MapPin, Navigation, Crosshair, Search, Settings2, Save, Camera, X } from 'lucide-react';
+import { attendanceApi, attendanceApiExt, employeesApi } from '../../../api/client';
 import { fmtTime12 } from '../../../utils/formatDate';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { useToast } from '../../../components/ui/ToastProvider';
 import { DataTable, Column } from '../../../components/ui/DataTable';
+import { Modal } from '../../../components/ui/Modal';
+import { compressPhoto } from '../../../utils/imageCompressor';
 
 function useIsAdmin() {
   const { user } = useAuthStore();
@@ -23,6 +25,75 @@ function AdminGeofence() {
   const [searchTerm, setSearchTerm] = useState('');
   const [zoneFilter, setZoneFilter] = useState('all');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [previewLog, setPreviewLog] = useState<any | null>(null);
+
+  const queryClient = useQueryClient();
+  const { success: toastSuccess, error: toastError } = useToast();
+
+  // ---- Per-employee geofence override editor ----
+  const [empSearch, setEmpSearch] = useState('');
+  const [selectedEmpId, setSelectedEmpId] = useState('');
+  const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
+  const [useCompany, setUseCompany] = useState(true);
+  const [radiusInput, setRadiusInput] = useState('');
+  const [empLatInput, setEmpLatInput] = useState('');
+  const [empLngInput, setEmpLngInput] = useState('');
+
+  const { data: employeeList } = useQuery({
+    queryKey: ['employees-for-geofence'],
+    queryFn: async () => {
+      const r = await employeesApi.list({ pageSize: 200 });
+      return Array.isArray(r?.items) ? r.items : [];
+    },
+  });
+
+  const { data: empGeofence, isLoading: empGeoLoading } = useQuery({
+    queryKey: ['employee-geofence', selectedEmpId],
+    queryFn: () => attendanceApiExt.getEmployeeGeofence(selectedEmpId),
+    enabled: !!selectedEmpId,
+  });
+
+  useEffect(() => {
+    if (!empGeofence) return;
+    setUseCompany(empGeofence.useCompanyGeofence !== false);
+    setRadiusInput(empGeofence.geofenceRadius != null ? String(empGeofence.geofenceRadius) : '');
+    setEmpLatInput(empGeofence.geofenceLat != null ? String(empGeofence.geofenceLat) : '');
+    setEmpLngInput(empGeofence.geofenceLng != null ? String(empGeofence.geofenceLng) : '');
+  }, [empGeofence]);
+
+  const setEmployeeGeofenceMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        useCompanyGeofence: useCompany,
+        radius: radiusInput.trim() === '' ? null : Number(radiusInput),
+        lat: empLatInput.trim() === '' ? null : Number(empLatInput),
+        lng: empLngInput.trim() === '' ? null : Number(empLngInput),
+      };
+      if (selectedEmpIds.length > 1 || (selectedEmpIds.length === 1 && !selectedEmpId)) {
+        return attendanceApiExt.setEmployeeGeofenceBulk({
+          employeeIds: selectedEmpIds,
+          ...payload,
+        });
+      }
+      return attendanceApiExt.setEmployeeGeofence(selectedEmpId, payload);
+    },
+    onSuccess: (res: any) => {
+      toastSuccess(res?.updated ? `Updated geofence for ${res.updated} employees` : 'Employee geofence settings saved');
+      queryClient.invalidateQueries({ queryKey: ['employee-geofence', selectedEmpId] });
+      queryClient.invalidateQueries({ queryKey: ['geofence-config'] });
+    },
+    onError: (err: any) => toastError(err.message || 'Failed to save employee geofence'),
+  });
+
+  const toggleBulkEmployee = (id: string) => {
+    setSelectedEmpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const filteredEmployees = (employeeList || []).filter((e: any) => {
+    const term = empSearch.trim().toLowerCase();
+    if (!term) return true;
+    return `${e.firstName || ''} ${e.lastName || ''} ${e.employeeCode || ''}`.toLowerCase().includes(term);
+  });
 
   const { data: logs, isLoading } = useQuery({
     queryKey: ['attendance-today'],
@@ -78,13 +149,24 @@ function AdminGeofence() {
         <div><span className="text-[var(--text-primary)]">Out:</span> {log.checkOut ? fmtTime12(log.checkOut) : 'Pending'}</div>
       </div>
     )},
-    { key: 'actions', header: 'Location', render: (row: any) => (
-      row.latitude != null ? (
-        <button onClick={() => openLocation(row.latitude, row.longitude)}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500/10 text-blue-500 hover:bg-blue-500 hover:text-white border border-blue-500/20 text-[10px] rounded-lg font-bold uppercase tracking-wider transition-all">
-          <MapPin size={12} /> View Map
-        </button>
-      ) : <span className="text-[var(--text-muted)] text-xs font-semibold">No GPS</span>
+    { key: 'actions', header: 'Location & Photo', render: (row: any) => (
+      <div className="flex flex-wrap items-center gap-2">
+        {row.latitude != null ? (
+          <button onClick={() => openLocation(row.latitude, row.longitude)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500/10 text-blue-500 hover:bg-blue-500 hover:text-white border border-blue-500/20 text-[10px] rounded-lg font-bold uppercase tracking-wider transition-all">
+            <MapPin size={12} /> Map{row.distanceMeters != null ? ` (${Math.round(row.distanceMeters)}m)` : ''}
+          </button>
+        ) : <span className="text-[var(--text-muted)] text-xs font-semibold">No GPS</span>}
+        {row.checkInPhotoUrl && (
+          <button
+            type="button"
+            onClick={() => setPreviewLog(row)}
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500 hover:text-white border border-indigo-500/20 text-[10px] rounded-lg font-bold uppercase tracking-wider transition-all"
+          >
+            <Camera size={12} /> Photo
+          </button>
+        )}
+      </div>
     )},
   ];
 
@@ -101,6 +183,141 @@ function AdminGeofence() {
             <p className="text-sm text-[var(--text-muted)] mt-1 font-medium">Review employee geo-fenced attendance and locations.</p>
           </div>
         </div>
+      </div>
+
+      {/* Per-employee geofence override: the admin picks an employee and sets their radius. */}
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm">
+        <h3 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2 mb-1">
+          <Settings2 size={18} className="text-emerald-500" /> Employee Location Radius
+        </h3>
+        <p className="text-xs text-[var(--text-muted)] mb-4">
+          Override the geofence radius for a single employee. Leave coordinates blank to inherit the office location.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+          <div className="lg:col-span-2">
+            <label className="text-[10px] uppercase font-bold text-[var(--text-muted)]">Search employee</label>
+            <div className="relative mt-1">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={empSearch}
+                onChange={(e) => setEmpSearch(e.target.value)}
+                placeholder="Name or code…"
+                className="w-full pl-8 pr-3 py-2 bg-[var(--surface-alt)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-emerald-500/50"
+              />
+            </div>
+            <select
+              value={selectedEmpId}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSelectedEmpId(v);
+                if (v && !selectedEmpIds.includes(v)) setSelectedEmpIds([v]);
+                if (!v) setSelectedEmpIds([]);
+              }}
+              className="w-full mt-2 bg-[var(--surface-alt)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] px-3 py-2 focus:outline-none focus:border-emerald-500/50"
+            >
+              <option value="">Select employee…</option>
+              {filteredEmployees.map((e: any) => (
+                <option key={e.id} value={e.id}>
+                  {e.firstName} {e.lastName} ({e.employeeCode})
+                </option>
+              ))}
+            </select>
+            {filteredEmployees.length > 0 && (
+              <div className="mt-2 max-h-28 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-2 space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)] pb-1 border-b border-[var(--border)]">
+                  <span>Multi-select ({selectedEmpIds.length} selected)</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedEmpIds(
+                        selectedEmpIds.length === filteredEmployees.length ? [] : filteredEmployees.map((e: any) => e.id),
+                      )
+                    }
+                    className="text-emerald-500 hover:underline"
+                  >
+                    {selectedEmpIds.length === filteredEmployees.length ? 'Clear' : 'Select all'}
+                  </button>
+                </div>
+                {filteredEmployees.slice(0, 50).map((e: any) => (
+                  <label key={e.id} className="flex items-center gap-2 text-[11px] text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedEmpIds.includes(e.id)}
+                      onChange={() => toggleBulkEmployee(e.id)}
+                      className="rounded border-[var(--border)]"
+                    />
+                    <span className="truncate">{e.firstName} {e.lastName} ({e.employeeCode})</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="text-[10px] uppercase font-bold text-[var(--text-muted)]">Radius (m)</label>
+            <input
+              type="number"
+              min={0}
+              max={100000}
+              value={radiusInput}
+              onChange={(e) => setRadiusInput(e.target.value)}
+              placeholder={empGeofence?.companyGeofenceRadius != null ? `Company ${empGeofence.companyGeofenceRadius}` : '500'}
+              disabled={!selectedEmpId && selectedEmpIds.length === 0}
+              className="w-full mt-1 bg-[var(--surface-alt)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] px-3 py-2 focus:outline-none focus:border-emerald-500/50 disabled:opacity-50"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] uppercase font-bold text-[var(--text-muted)]">Latitude</label>
+            <input
+              type="number"
+              step="any"
+              value={empLatInput}
+              onChange={(e) => setEmpLatInput(e.target.value)}
+              placeholder={empGeofence?.companyGeofenceLat != null ? String(empGeofence.companyGeofenceLat) : 'Office'}
+              disabled={(!selectedEmpId && selectedEmpIds.length === 0) || useCompany}
+              className="w-full mt-1 bg-[var(--surface-alt)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] px-3 py-2 focus:outline-none focus:border-emerald-500/50 disabled:opacity-50"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] uppercase font-bold text-[var(--text-muted)]">Longitude</label>
+            <input
+              type="number"
+              step="any"
+              value={empLngInput}
+              onChange={(e) => setEmpLngInput(e.target.value)}
+              placeholder={empGeofence?.companyGeofenceLng != null ? String(empGeofence.companyGeofenceLng) : 'Office'}
+              disabled={(!selectedEmpId && selectedEmpIds.length === 0) || useCompany}
+              className="w-full mt-1 bg-[var(--surface-alt)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] px-3 py-2 focus:outline-none focus:border-emerald-500/50 disabled:opacity-50"
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={useCompany}
+                onChange={(e) => setUseCompany(e.target.checked)}
+                disabled={!selectedEmpId && selectedEmpIds.length === 0}
+                className="rounded border-[var(--border)]"
+              />
+              Use office location
+            </label>
+            <button
+              onClick={() => setEmployeeGeofenceMutation.mutate()}
+              disabled={(!selectedEmpId && selectedEmpIds.length === 0) || setEmployeeGeofenceMutation.isPending || empGeoLoading}
+              className="w-full flex items-center justify-center gap-1.5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold transition-colors disabled:opacity-50"
+            >
+              <Save size={13} /> {setEmployeeGeofenceMutation.isPending ? 'Saving…' : selectedEmpIds.length > 1 ? `Save (${selectedEmpIds.length})` : 'Save'}
+            </button>
+          </div>
+        </div>
+        {selectedEmpId && empGeofence && (
+          <p className="text-[11px] text-[var(--text-muted)] mt-3">
+            Effective: {empGeofence.effectiveRadius ?? '—'}m radius
+            {empGeofence.effectiveLat != null && empGeofence.effectiveLng != null
+              ? ` · ${Number(empGeofence.effectiveLat).toFixed(5)}, ${Number(empGeofence.effectiveLng).toFixed(5)}`
+              : ' · no location configured'}
+          </p>
+        )}
       </div>
 
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm min-h-[400px]">
@@ -134,6 +351,30 @@ function AdminGeofence() {
         </div>
         <DataTable columns={columns} data={filteredLogs} loading={isLoading} keyField="id" showToolbar={false} selectable={false} />
       </div>
+
+      <Modal open={!!previewLog} onClose={() => setPreviewLog(null)} title="Check-In Photo & GPS">
+        {previewLog && (
+          <div className="space-y-3 text-xs">
+            <div className="font-bold text-sm text-[var(--text-primary)]">
+              {previewLog.employee?.firstName} {previewLog.employee?.lastName} ({previewLog.employee?.employeeCode})
+            </div>
+            {previewLog.checkInPhotoUrl && (
+              <img src={previewLog.checkInPhotoUrl} alt="Check-in" className="max-h-72 w-full rounded-xl border border-[var(--border)] object-contain bg-black/5" />
+            )}
+            <div className="text-[11px] text-[var(--text-muted)] space-y-1">
+              {previewLog.latitude != null && previewLog.longitude != null && (
+                <div>GPS: {Number(previewLog.latitude).toFixed(6)}, {Number(previewLog.longitude).toFixed(6)}</div>
+              )}
+              {previewLog.distanceMeters != null && (
+                <div>Distance from geofence: {Math.round(previewLog.distanceMeters)}m</div>
+              )}
+              {previewLog.locationAccuracy != null && (
+                <div>GPS accuracy: ±{Math.round(previewLog.locationAccuracy)}m</div>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -144,24 +385,48 @@ function EmployeeGeofence() {
   const queryClient = useQueryClient();
   const myEmpId = user?.employee?.id || '';
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [geofenceConfig, setGeofenceConfig] = useState<any>(null);
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const fetchGPS = useCallback(() => {
     if (!navigator.geolocation) { setGpsError('Geolocation not supported'); return; }
     setGpsLoading(true); setGpsError(null);
     navigator.geolocation.getCurrentPosition(
-      (pos) => { setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }); setGpsLoading(false); },
+      (pos) => {
+        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null);
+        setGpsLoading(false);
+      },
       (err) => { setGpsError(err.message || 'Location access denied'); setGpsLoading(false); },
       { enableHighAccuracy: true, timeout: 10000 }
     );
   }, []);
 
   useEffect(() => {
-    attendanceApiExt.getGeofence().then((cfg: any) => { if (cfg && typeof cfg === 'object') setGeofenceConfig(cfg); }).catch(() => setGeofenceConfig(null));
-  }, []);
+    if (!myEmpId) return;
+    attendanceApiExt.getGeofence(myEmpId).then((cfg: any) => { if (cfg && typeof cfg === 'object') setGeofenceConfig(cfg); }).catch(() => setGeofenceConfig(null));
+  }, [myEmpId]);
   useEffect(() => { fetchGPS(); }, [fetchGPS]);
+
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const dataUrl = await compressPhoto(file, 640, 0.72);
+      setPhotoDataUrl(dataUrl || null);
+    } catch {
+      toastError('Could not read the selected photo');
+    } finally {
+      setPhotoBusy(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
 
   const geofenceRadius = geofenceConfig?.geofenceRadius ?? 500;
   const isGeofenceConfigured = !!(geofenceConfig?.geofenceLat && geofenceConfig?.geofenceLng);
@@ -169,8 +434,19 @@ function EmployeeGeofence() {
   const isWithin = distance !== null ? distance <= geofenceRadius : null;
 
   const punchInMutation = useMutation({
-    mutationFn: () => attendanceApi.checkIn({ employeeId: myEmpId, method: 'location', lat: gpsCoords?.lat, lng: gpsCoords?.lng }),
-    onSuccess: () => { toastSuccess('Punched in from current location.'); queryClient.invalidateQueries({ queryKey: ['attendance-today'] }); },
+    mutationFn: () => attendanceApi.checkIn({
+      employeeId: myEmpId,
+      method: 'location',
+      lat: gpsCoords?.lat,
+      lng: gpsCoords?.lng,
+      ...(gpsAccuracy != null ? { locationAccuracy: gpsAccuracy } : {}),
+      ...(photoDataUrl ? { photoUrl: photoDataUrl } : {}),
+    }),
+    onSuccess: () => {
+      setPhotoDataUrl(null);
+      toastSuccess('Punched in from current location.');
+      queryClient.invalidateQueries({ queryKey: ['attendance-today'] });
+    },
     onError: (err: any) => toastError(err.message || 'Punch-in failed'),
   });
 
@@ -206,6 +482,34 @@ function EmployeeGeofence() {
                  </span>
                </div>
              )}
+           </div>
+           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 mb-4 space-y-2">
+             <div className="flex items-center justify-between">
+               <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                 <Camera size={13} /> Check-in Photo (optional)
+               </span>
+               {photoDataUrl && (
+                 <button type="button" onClick={() => setPhotoDataUrl(null)} className="text-[10px] font-bold text-rose-500 flex items-center gap-1">
+                   <X size={11} /> Remove
+                 </button>
+               )}
+             </div>
+             {photoDataUrl ? (
+               <div className="flex items-center gap-3">
+                 <img src={photoDataUrl} alt="Check-in" className="w-12 h-12 rounded-lg object-cover border border-[var(--border)]" />
+                 <span className="text-[11px] text-[var(--text-muted)]">Photo ready and geotagged.</span>
+               </div>
+             ) : (
+               <button
+                 type="button"
+                 onClick={() => photoInputRef.current?.click()}
+                 disabled={photoBusy}
+                 className="w-full py-2 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-emerald-500/50 hover:text-emerald-500 flex items-center justify-center gap-2"
+               >
+                 <Camera size={14} /> {photoBusy ? 'Processing…' : 'Take / Upload Photo'}
+               </button>
+             )}
+             <input ref={photoInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoChange} className="hidden" />
            </div>
            <div className="flex gap-2">
              <button onClick={fetchGPS} disabled={gpsLoading} className="flex-1 py-3 border border-[var(--border)] bg-[var(--surface-alt)] rounded-xl text-sm font-bold hover:bg-[var(--surface-hover)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50">

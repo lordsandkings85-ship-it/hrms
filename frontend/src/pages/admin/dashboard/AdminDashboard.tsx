@@ -6,7 +6,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
   PieChart, Pie, Cell, LineChart, Line, AreaChart, Area
 } from 'recharts';
-import { Users, Briefcase, TrendingDown, Target, Building } from 'lucide-react';
+import { Users, Briefcase, TrendingDown, Target, Building, Clock } from 'lucide-react';
 import { fmtDate } from '../../../utils/formatDate';
 
 const CHART_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#14B8A6', '#F43F5E', '#6366F1'];
@@ -188,6 +188,16 @@ export default function AdminDashboard() {
                   <div className="text-3xl font-extrabold text-emerald-500">{data?.widgets?.activeProjects || 0}</div>
                 </div>
                 <Briefcase className="w-10 h-10 text-emerald-100 dark:text-emerald-900/30" />
+              </div>
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-bold tracking-wider text-slate-400 uppercase mb-1">Extra Hours (This Month)</div>
+                  <div className="text-3xl font-extrabold text-purple-500">
+                    {Math.round((((data?.widgets as any)?.extraMinutesMonth ?? 0) / 60) * 10) / 10}
+                    <span className="text-sm font-bold text-slate-400 ml-1">h</span>
+                  </div>
+                </div>
+                <Clock className="w-10 h-10 text-purple-100 dark:text-purple-900/30" />
               </div>
             </div>
 

@@ -36,6 +36,7 @@ export class DashboardService {
 
     const isGroupManager = isPrivileged || await this.isGroupWide(user?.userId || user?.id);
     let targetCompanyIds: string[] = [companyId];
+    let selfEmployeeId: string | null = null;
 
     if (isGroupManager) {
       const allCompanies = await this.prisma.company.findMany({ select: { id: true } });
@@ -43,8 +44,9 @@ export class DashboardService {
     } else if (user?.userId) {
       const empUser = await this.prisma.user.findUnique({
         where: { id: user.userId },
-        select: { companyId: true, employee: { select: { companyId: true } } },
+        select: { companyId: true, employeeId: true, employee: { select: { companyId: true } } },
       });
+      selfEmployeeId = empUser?.employeeId ?? null;
       const resolvedCompanyId = empUser?.employee?.companyId || empUser?.companyId || companyId;
       if (resolvedCompanyId) {
         targetCompanyIds = [resolvedCompanyId];
@@ -86,6 +88,32 @@ export class DashboardService {
         status: 'late'
       }
     });
+
+    // Shift-based extra working minutes. Uses the additive `extraMinutes` column only;
+    // the legacy `overtimeMinutes` column is not trustworthy for historical rows.
+    // Non-privileged employees only see their own extra minutes, while Admin/HR see company/group totals.
+    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    const extraScopeWhere = !isPrivileged && !isGroupManager && selfEmployeeId
+      ? { employeeId: selfEmployeeId }
+      : { employee: { companyId: { in: targetCompanyIds }, isSystem: false } };
+    const [extraTodayAgg, extraMonthAgg] = await Promise.all([
+      this.prisma.attendanceLog.aggregate({
+        where: {
+          ...extraScopeWhere,
+          date: { gte: startOfDay, lt: endOfDay },
+        },
+        _sum: { extraMinutes: true },
+      }),
+      this.prisma.attendanceLog.aggregate({
+        where: {
+          ...extraScopeWhere,
+          date: { gte: startOfMonth, lt: endOfDay },
+        },
+        _sum: { extraMinutes: true },
+      }),
+    ]);
+    const extraMinutesToday = Math.max(0, Number(extraTodayAgg._sum.extraMinutes ?? 0));
+    const extraMinutesMonth = Math.max(0, Number(extraMonthAgg._sum.extraMinutes ?? 0));
 
     const activeIds = await this.prisma.employee.findMany({
       where: {
@@ -399,11 +427,22 @@ export class DashboardService {
         )
       : [];
 
-    const notifications: { id: string; title: string; message?: string; type: 'urgent' | 'warning' | 'info' }[] =
+    const notifications: {
+      id: string;
+      title: string;
+      message?: string;
+      type: 'urgent' | 'warning' | 'info';
+      notifType?: string;
+      referenceType?: string | null;
+      audience?: string;
+    }[] =
       myNotifications.map((n) => ({
         id: n.id,
         title: n.title,
         message: n.message ?? undefined,
+        notifType: n.type,
+        referenceType: n.referenceType,
+        audience: n.audience,
         type:
           n.priority === 'urgent'
             ? 'urgent'
@@ -449,6 +488,8 @@ export class DashboardService {
         openPositions,
         activeProjects,
         totalAnnualCTC,
+        extraMinutesToday,
+        extraMinutesMonth,
       },
       attendanceTrend: Object.values(trendMap),
       departmentMix,

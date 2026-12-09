@@ -95,6 +95,34 @@ function parseISODate(value?: string | null): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
+const NO_WORK_CUTOFF_MINUTES = 18 * 60 + 30;
+const MAX_CHECKIN_PHOTO_LENGTH = 2_500_000;
+
+/** Validate check-in photo URL/data-URL to prevent oversized or unsafe payloads. */
+function validateCheckInPhoto(photoUrl?: string | null): string | undefined {
+  const trimmed = photoUrl?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > MAX_CHECKIN_PHOTO_LENGTH) {
+    throw new BadRequestException('Check-in photo is too large (max ~1.8 MB)');
+  }
+  const isSafeDataImage = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+  const isSafeUrl = /^https?:\/\/.+/i.test(trimmed) || trimmed.startsWith('/uploads/');
+  if (!isSafeDataImage && !isSafeUrl) {
+    throw new BadRequestException('Invalid check-in photo format (PNG, JPEG, or WebP required)');
+  }
+  return trimmed;
+}
+
+/** Compute shift-based extra working minutes from the assigned/snapshotted shift
+ *  duration. Employees without an assigned shift (`requiredMinutes` unset) earn 0. */
+function computeShiftExtraMinutes(
+  workedMinutes: number,
+  requiredMinutes: number | null | undefined,
+): number {
+  if (requiredMinutes == null || requiredMinutes <= 0) return 0;
+  return Math.max(0, workedMinutes - requiredMinutes);
+}
+
 function zonedWallClock(timeZone: string, date: Date) {
   const dtf = new Intl.DateTimeFormat('en-US', {
     timeZone,
@@ -196,6 +224,8 @@ export class AttendanceService {
     lng?: number,
     userId?: string,
     macAddress?: string,
+    photoUrl?: string,
+    locationAccuracy?: number,
   ) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
     const employee = await this.prisma.employee.findUnique({
@@ -208,18 +238,50 @@ export class AttendanceService {
     const targetCompanyId = employee.companyId || companyId;
     const today = new Date();
     const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const safePhotoUrl = validateCheckInPhoto(photoUrl);
 
-    // Determine geofence compliance
+    const hasLat = lat != null;
+    const hasLng = lng != null;
+    if (hasLat !== hasLng || (hasLat && (!Number.isFinite(lat) || lat < -90 || lat > 90)) || (hasLng && (!Number.isFinite(lng) || lng < -180 || lng > 180))) {
+      throw new BadRequestException('Invalid GPS coordinates');
+    }
+
+    // Geofence compliance uses the employee override when configured, otherwise the
+    // company-wide office location. `useCompanyGeofence` lets an employee inherit the
+    // office centre but still carry their own (typically larger/smaller) radius.
+    const company = employee.company;
+    const useCompany = employee.useCompanyGeofence !== false;
+    const effLat = !useCompany && employee.geofenceLat != null ? employee.geofenceLat : company.geofenceLat;
+    const effLng = !useCompany && employee.geofenceLng != null ? employee.geofenceLng : company.geofenceLng;
+    const effRadius = employee.geofenceRadius ?? company.geofenceRadius ?? 500;
+
     let isWithinGeofence: boolean | null = null;
-    const { geofenceLat, geofenceLng, geofenceRadius } = employee.company;
-
-    if (lat != null && lng != null && geofenceLat && geofenceLng) {
-      const distance = haversineDistance(lat, lng, geofenceLat, geofenceLng);
-      isWithinGeofence = distance <= (geofenceRadius ?? 500);
+    let distanceMeters: number | null = null;
+    if (lat != null && lng != null && effLat != null && effLng != null) {
+      distanceMeters = Math.round(haversineDistance(lat, lng, effLat, effLng) * 100) / 100;
+      isWithinGeofence = distanceMeters <= effRadius;
     }
 
     // Determine if late — compare to assigned shift start time + grace
     const ctx = await this.resolveShiftContext(targetCompanyId, employeeId, today);
+    const policyMap = ctx?.policyMap ?? await this.getPolicyMap(targetCompanyId);
+    const geoRequired =
+      ['yes', 'true'].includes((policyMap.get('geo') ?? '').trim().toLowerCase()) ||
+      policyMap.get('custom.requireGpsOnCheckIn') === 'true';
+    const blockOutside = policyMap.get('custom.blockOutsideGeofence') === 'true';
+    if (method !== 'manual') {
+      if (policyMap.get('custom.requireCheckInPhoto') === 'true' && !safePhotoUrl) {
+        throw new BadRequestException('Check-in photo is required by company attendance policy');
+      }
+      if ((geoRequired || (blockOutside && effLat != null && effLng != null)) && (lat == null || lng == null)) {
+        throw new BadRequestException('GPS location is required for check-in');
+      }
+      if (blockOutside && effLat != null && effLng != null && isWithinGeofence === false) {
+        throw new ForbiddenException(
+          `Check-in blocked: you are ${Math.round(distanceMeters ?? 0)}m from the allowed location (limit: ${effRadius}m)`,
+        );
+      }
+    }
 
     let status = 'present';
     let lateMinutes = 0;
@@ -260,11 +322,12 @@ export class AttendanceService {
     const existingLog = await this.prisma.attendanceLog.findFirst({
       where: { employeeId, date: { gte: startOfDay, lt: endOfDay } },
     });
+    let savedLog: any;
     if (existingLog) {
       if (existingLog.checkIn) {
         return existingLog;
       }
-      return this.prisma.attendanceLog.update({
+      savedLog = await this.prisma.attendanceLog.update({
         where: { id: existingLog.id },
         data: {
           checkIn: new Date(),
@@ -272,54 +335,92 @@ export class AttendanceService {
           ...(macAddress ? { macAddress } : {}),
           latitude: lat,
           longitude: lng,
+          ...(locationAccuracy != null ? { locationAccuracy } : {}),
+          ...(distanceMeters != null ? { distanceMeters } : {}),
+          ...(safePhotoUrl ? { checkInPhotoUrl: safePhotoUrl, checkInPhotoCapturedAt: new Date() } : {}),
           isWithinGeofence,
           status,
           lateMinutes,
           lateStatus,
           attendanceStatus: weeklyOff ? 'WEEKLY_OFF' : null,
           isWeeklyOff: weeklyOff,
+          // A previously auto-marked absent row must also get its shift snapshot
+          // when it is upgraded to a real check-in.
+          shiftId: existingLog.shiftId ?? ctx?.shift?.id ?? null,
+          shiftStart: existingLog.shiftStart ?? ctx?.shift?.startTime ?? null,
+          shiftEnd: existingLog.shiftEnd ?? ctx?.shift?.endTime ?? null,
+          requiredMinutes: existingLog.requiredMinutes ?? ctx?.requiredMinutes ?? null,
         },
       });
+    } else {
+      try {
+        savedLog = await this.prisma.attendanceLog.create({
+          data: {
+            employeeId,
+            date: startOfDay,
+            checkIn: new Date(),
+            method,
+            ...(macAddress ? { macAddress } : {}),
+            latitude: lat,
+            longitude: lng,
+            ...(locationAccuracy != null ? { locationAccuracy } : {}),
+            ...(distanceMeters != null ? { distanceMeters } : {}),
+            ...(safePhotoUrl ? { checkInPhotoUrl: safePhotoUrl, checkInPhotoCapturedAt: new Date() } : {}),
+            status,
+            isWithinGeofence,
+            shiftId: ctx?.shift?.id ?? null,
+            shiftStart: ctx?.shift?.startTime ?? null,
+            shiftEnd: ctx?.shift?.endTime ?? null,
+            requiredMinutes: ctx?.requiredMinutes ?? null,
+            checkoutType: 'NORMAL',
+            lateMinutes,
+            lateStatus,
+            attendanceStatus: weeklyOff ? 'WEEKLY_OFF' : null,
+            isWeeklyOff: weeklyOff,
+          },
+        });
+      } catch (err: any) {
+        if (err.code === 'P2002' || err.message?.includes('Unique') || err.message?.includes('Duplicate')) {
+          const raceLog = await this.prisma.attendanceLog.findFirst({
+            where: { employeeId, date: { gte: startOfDay, lt: endOfDay } },
+          });
+          if (raceLog) return raceLog;
+        }
+        throw err;
+      }
     }
 
-    try {
-      return await this.prisma.attendanceLog.create({
+    if ((safePhotoUrl || lat != null || isWithinGeofence === false) && this.prisma.attendanceAudit?.create) {
+      await this.prisma.attendanceAudit.create({
         data: {
+          companyId: targetCompanyId,
           employeeId,
-          date: startOfDay,
-          checkIn: new Date(),
-          method,
-          ...(macAddress ? { macAddress } : {}),
-          latitude: lat,
-          longitude: lng,
-          status,
-          isWithinGeofence,
-          shiftId: ctx?.shift?.id ?? null,
-          shiftStart: ctx?.shift?.startTime ?? null,
-          shiftEnd: ctx?.shift?.endTime ?? null,
-          requiredMinutes: ctx?.requiredMinutes ?? null,
-          lateMinutes,
-          lateStatus,
-          attendanceStatus: weeklyOff ? 'WEEKLY_OFF' : null,
-          isWeeklyOff: weeklyOff,
+          attendanceLogId: savedLog.id,
+          action: isWithinGeofence === false ? 'GEOFENCE_OUT_OF_RANGE' : 'CHECK_IN_EVIDENCE',
+          actorId: userId ?? null,
+          actorRole: 'employee',
+          notes: `Check-in (${method}): gps=${lat != null && lng != null ? `${lat},${lng}` : 'none'}, accuracy=${locationAccuracy ?? '-'}m, distance=${distanceMeters ?? '-'}m (limit ${effRadius}m), photo=${safePhotoUrl ? 'yes' : 'no'}`,
         },
-      });
-    } catch (err: any) {
-      if (err.code === 'P2002' || err.message?.includes('Unique') || err.message?.includes('Duplicate')) {
-        const raceLog = await this.prisma.attendanceLog.findFirst({
-          where: { employeeId, date: { gte: startOfDay, lt: endOfDay } },
-        });
-        if (raceLog) return raceLog;
-      }
-      throw err;
+      }).catch(() => undefined);
     }
+
+    return savedLog;
   }
 
-  async checkOut(companyId: string, logId: string, userId: string) {
+  async checkOut(
+    companyId: string,
+    logId: string,
+    userId: string,
+    opts?: { reportContent?: string; lat?: number; lng?: number },
+  ) {
     const groupWide = await isGroupWideUser(this.prisma, userId);
-    const log = await this.prisma.attendanceLog.findUnique({ where: { id: logId }, include: { employee: true } });
+    const log = await this.prisma.attendanceLog.findUnique({
+      where: { id: logId },
+      include: { employee: true, dailyWorkReport: { select: { id: true } } },
+    });
     if (!log) throw new NotFoundException('Attendance log not found');
     if (!groupWide && log.employee.companyId !== companyId) throw new ForbiddenException('Attendance log does not belong to this company');
+    if (log.checkOut) throw new ConflictException('Already checked out for this date');
 
     const targetCompanyId = log.employee.companyId || companyId;
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
@@ -327,21 +428,24 @@ export class AttendanceService {
       throw new ForbiddenException('Cannot check out for another employee');
     }
 
-    // Read policy map + OT threshold
+    // Read policy map. Extra hours are calculated strictly against the snapshotted shift
+    // duration (`requiredMinutes`); employees with no shift assigned earn 0.
     const ctx = await this.resolveShiftContext(targetCompanyId, log.employeeId, new Date());
-    const policyMap = ctx ? ctx.policyMap : new Map<string, string>();
-    const otThreshold = ctx?.shift.shiftType?.overtimeThresholdMinutes
-      ?? Number(policyMap.get('custom.overtimeThresholdMinutes') ?? 480);
+    const policyMap = ctx ? ctx.policyMap : await this.getPolicyMap(targetCompanyId);
+    const required = log.requiredMinutes ?? ctx?.requiredMinutes ?? null;
+
+    const reportContent = opts?.reportContent?.trim();
+    if (policyMap.get('custom.requireDailyWorkReport') === 'true' && !reportContent && !log.dailyWorkReport) {
+      throw new BadRequestException('Please submit your daily work report before checking out');
+    }
 
     const checkIn = log.checkIn ? log.checkIn.getTime() : Date.now();
     const now = Date.now();
-    const durationMins = (now - checkIn) / 60000;
-    const overtimeMinutes = Math.max(0, Math.round(durationMins - otThreshold));
-    const workedMinutes = Math.round(durationMins);
+    const workedMinutes = Math.max(0, Math.round((now - checkIn) / 60000));
+    const extraMinutes = computeShiftExtraMinutes(workedMinutes, required);
 
     // Rule 2 — compare worked duration with required shift duration (via snapshot)
     let attendanceStatus: string | null = log.attendanceStatus ?? null;
-    const required = log.requiredMinutes;
     const incompleteEnabled = policyMap.get('custom.incompleteShiftEnabled') !== 'false';
     if (required && required > 0) {
       const thresholdPct = Number(policyMap.get('custom.incompleteShiftThresholdPct') ?? 100);
@@ -356,9 +460,39 @@ export class AttendanceService {
     const tx: any[] = [
       this.prisma.attendanceLog.update({
         where: { id: logId },
-        data: { checkOut: new Date(), overtimeMinutes, workedMinutes, attendanceStatus },
+        data: {
+          checkOut: new Date(),
+          overtimeMinutes: extraMinutes,
+          extraMinutes,
+          workedMinutes,
+          attendanceStatus,
+          checkoutType: 'NORMAL',
+        },
       }),
     ];
+
+    // Daily work report submitted together with the checkout. Stored in its own table
+    // (unique per employee + day) so editing attendance can never destroy the report.
+    if (reportContent) {
+      tx.push(
+        this.prisma.dailyWorkReport.upsert({
+          where: { employeeId_date: { employeeId: log.employeeId, date: log.date } },
+          create: {
+            companyId: targetCompanyId,
+            employeeId: log.employeeId,
+            attendanceLogId: logId,
+            date: log.date,
+            content: reportContent,
+            status: 'submitted',
+          },
+          update: {
+            attendanceLogId: logId,
+            content: reportContent,
+            status: 'amended',
+          },
+        }),
+      );
+    }
 
     // Rule 3 — valid (completed) weekly-off Saturday work earns a Comp Off credit
     // (`log.isWeeklyOff` is set for whichever Saturday the employee's rule marks off)
@@ -398,6 +532,123 @@ export class AttendanceService {
     return this.prisma.$transaction(tx);
   }
 
+  /**
+   * "No Work" checkout. The employee leaves without having work assigned for the
+   * remainder of the day. Server-side enforcement: this action is only available at
+   * or after 18:30 in the company's timezone, for everyone (independent of shift).
+   * Admin + HR are notified and an audit row is written; attendance data is kept.
+   */
+  async checkOutNoWork(companyId: string, logId: string, userId: string, reason: string) {
+    const groupWide = await isGroupWideUser(this.prisma, userId);
+    const log = await this.prisma.attendanceLog.findUnique({ where: { id: logId }, include: { employee: true } });
+    if (!log) throw new NotFoundException('Attendance log not found');
+    if (!groupWide && log.employee.companyId !== companyId) throw new ForbiddenException('Attendance log does not belong to this company');
+    if (log.checkOut) throw new ConflictException('Already checked out for this date');
+    if (!reason?.trim() || reason.trim().length < 3) {
+      throw new BadRequestException('A short reason is required for a No Work checkout');
+    }
+
+    const targetCompanyId = log.employee.companyId || companyId;
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (user?.employeeId && user.employeeId !== log.employeeId) {
+      throw new ForbiddenException('Cannot check out for another employee');
+    }
+
+    const company = await this.prisma.company.findUnique({
+      where: { id: targetCompanyId },
+      select: { timezone: true, name: true, displayName: true },
+    });
+    const tz = company?.timezone || 'Asia/Kolkata';
+    const now = new Date();
+    const wall = zonedWallClock(tz, now);
+    const cutoffMinutes = NO_WORK_CUTOFF_MINUTES; // 18:30 — mandatory for every employee
+    if (wall.hh * 60 + wall.mm < cutoffMinutes) {
+      throw new BadRequestException(
+        `No Work checkout is only allowed after 6:30 PM (${String(wall.hh).padStart(2, '0')}:${String(wall.mm).padStart(2, '0')} now).`,
+      );
+    }
+
+    const ctx = await this.resolveShiftContext(targetCompanyId, log.employeeId, now);
+    const required = log.requiredMinutes ?? ctx?.requiredMinutes ?? null;
+    const checkIn = log.checkIn ? log.checkIn.getTime() : now.getTime();
+    const workedMinutes = Math.max(0, Math.round((now.getTime() - checkIn) / 60000));
+
+    // A No Work checkout means the employee had no further work assigned, NOT that the
+    // day was a holiday. Presence/incomplete status is still derived from the shift
+    // snapshot so the day keeps counting correctly; only the extra hours are zeroed.
+    let attendanceStatus: string | null = log.attendanceStatus ?? null;
+    if (required && required > 0) {
+      const policyMap = ctx ? ctx.policyMap : new Map<string, string>();
+      const thresholdPct = Number(policyMap.get('custom.incompleteShiftThresholdPct') ?? 100);
+      const complete = workedMinutes * 100 >= required * thresholdPct;
+      const incompleteEnabled = policyMap.get('custom.incompleteShiftEnabled') !== 'false';
+      if (complete) {
+        attendanceStatus = 'FULL_DAY_PRESENT';
+      } else if (incompleteEnabled) {
+        attendanceStatus = policyMap.get('custom.incompleteShiftStatus') ?? 'OFF_DAY_OR_INCOMPLETE';
+      }
+    }
+
+    const updated = await this.prisma.$transaction([
+      this.prisma.attendanceLog.update({
+        where: { id: logId },
+        data: {
+          checkOut: now,
+          workedMinutes,
+          attendanceStatus,
+          // A No Work checkout never earns extra hours.
+          extraMinutes: 0,
+          overtimeMinutes: 0,
+          checkoutType: 'NO_WORK',
+          noWorkReason: reason.trim(),
+        },
+      }),
+      this.prisma.attendanceAudit.create({
+        data: {
+          companyId: targetCompanyId,
+          employeeId: log.employeeId,
+          attendanceLogId: logId,
+          action: 'NO_WORK_CHECKOUT',
+          fromValue: log.checkIn ? log.checkIn.toISOString() : null,
+          toValue: now.toISOString(),
+          actorId: userId,
+          actorRole: 'employee',
+          notes: `No Work checkout at ${String(wall.hh).padStart(2, '0')}:${String(wall.mm).padStart(2, '0')}. Reason: ${reason.trim()}`,
+        },
+      }),
+    ]);
+
+    // Best-effort notifications — never fail the checkout because of a notification.
+    const empName = `${log.employee.firstName} ${log.employee.lastName ?? ''}`.trim();
+    const message = `${empName} (${log.employee.employeeCode}) used No Work checkout at ${String(wall.hh).padStart(2, '0')}:${String(wall.mm).padStart(2, '0')}. Reason: ${reason.trim()}`;
+    try {
+      await this.notifications.create({
+        companyId: targetCompanyId,
+        type: 'ATTENDANCE_NO_WORK_CHECKOUT',
+        title: 'No Work Checkout',
+        message,
+        priority: 'high',
+        referenceType: 'ATTENDANCE_LOG',
+        referenceId: logId,
+        audience: 'ADMIN',
+      });
+      await this.notifications.create({
+        companyId: targetCompanyId,
+        type: 'ATTENDANCE_NO_WORK_CHECKOUT',
+        title: 'No Work Checkout',
+        message,
+        priority: 'high',
+        referenceType: 'ATTENDANCE_LOG',
+        referenceId: logId,
+        audience: 'HR',
+      });
+    } catch {
+      // Ignore notification failures.
+    }
+
+    return updated[0];
+  }
+
   /** Rule 1 — live shift status + remaining hours computed from authoritative server time */
   async getTodayStatus(companyId: string, employeeId: string, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
@@ -409,11 +660,19 @@ export class AttendanceService {
 
     const now = new Date();
     const targetCompanyId = employee.companyId || companyId;
-    const ctx = await this.resolveShiftContext(targetCompanyId, employeeId, now);
+    const [ctx, companyInfo] = await Promise.all([
+      this.resolveShiftContext(targetCompanyId, employeeId, now),
+      this.prisma.company.findUnique({ where: { id: targetCompanyId }, select: { timezone: true } }),
+    ]);
+    const policyMap = ctx?.policyMap ?? await this.getPolicyMap(targetCompanyId);
+    const tz = ctx?.timezone || companyInfo?.timezone || 'Asia/Kolkata';
+    const wallNow = zonedWallClock(tz, now);
+    const noWorkAllowed = wallNow.hh * 60 + wallNow.mm >= NO_WORK_CUTOFF_MINUTES;
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
     const log = await this.prisma.attendanceLog.findFirst({
       where: { employeeId, date: { gte: startOfDay, lt: endOfDay } },
+      include: { dailyWorkReport: { select: { id: true, content: true, status: true, submittedAt: true, updatedAt: true } } },
     });
 
     const shiftStart = ctx?.shiftStart ?? null;
@@ -487,6 +746,21 @@ export class AttendanceService {
       checkOutMissing,
       status: log?.status ?? null,
       overtimeMinutes: log?.overtimeMinutes ?? 0,
+      extraMinutes: log?.extraMinutes ?? 0,
+      checkoutType: log?.checkoutType ?? 'NORMAL',
+      noWorkReason: log?.noWorkReason ?? null,
+      noWorkCutoff: '18:30',
+      noWorkAllowed,
+      companyTimezone: tz,
+      todayReport: (log as any)?.dailyWorkReport ?? null,
+      requireDailyWorkReport: policyMap.get('custom.requireDailyWorkReport') === 'true',
+      requireCheckInPhoto: policyMap.get('custom.requireCheckInPhoto') === 'true',
+      requireGps:
+        ['yes', 'true'].includes((policyMap.get('geo') ?? '').trim().toLowerCase()) ||
+        policyMap.get('custom.requireGpsOnCheckIn') === 'true' ||
+        policyMap.get('custom.blockOutsideGeofence') === 'true',
+      blockOutsideGeofence: policyMap.get('custom.blockOutsideGeofence') === 'true',
+      extraThresholdMinutes: ctx?.requiredMinutes ?? log?.requiredMinutes ?? null,
       regularizationStatus: log?.regularizationStatus ?? null,
       compOffCredited: Boolean(log?.compOffCredited),
     };
@@ -562,12 +836,17 @@ export class AttendanceService {
     }
 
     if (!existing?.checkIn) throw new BadRequestException('No check-in exists for this date');
-    const durationMins = Math.round((ts.getTime() - existing.checkIn.getTime()) / 60000);
+    const durationMins = Math.max(0, Math.round((ts.getTime() - existing.checkIn.getTime()) / 60000));
+    const ctx = await this.resolveShiftContext(targetCompanyId, employeeId, existing.date);
+    const required = existing.requiredMinutes ?? ctx?.requiredMinutes ?? null;
+    const extraMinutes = computeShiftExtraMinutes(durationMins, required);
     return this.prisma.attendanceLog.update({
       where: { id: existing.id },
       data: {
         checkOut: ts,
-        overtimeMinutes: Math.max(0, durationMins - 480),
+        workedMinutes: durationMins,
+        extraMinutes,
+        overtimeMinutes: extraMinutes,
         regularizationNote: reason || null,
         regularizationStatus: 'pending',
       },
@@ -582,6 +861,11 @@ export class AttendanceService {
       where: {
         employeeId,
         ...(from || to ? { date: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) } } : {}),
+      },
+      include: {
+        dailyWorkReport: {
+          select: { id: true, content: true, status: true, submittedAt: true, updatedAt: true },
+        },
       },
       orderBy: { date: 'desc' },
     });
@@ -606,6 +890,9 @@ export class AttendanceService {
               department: { select: { name: true } },
               company: { select: { name: true, displayName: true } },
             },
+          },
+          dailyWorkReport: {
+            select: { id: true, content: true, status: true, submittedAt: true, updatedAt: true },
           },
         },
         orderBy: { checkIn: 'asc' },
@@ -946,6 +1233,9 @@ export class AttendanceService {
             company: { select: { name: true, displayName: true } },
           },
         },
+        dailyWorkReport: {
+          select: { id: true, content: true, status: true, submittedAt: true, updatedAt: true },
+        },
       },
       orderBy: [{ date: 'desc' }, { checkIn: 'asc' }],
     });
@@ -1095,9 +1385,9 @@ export class AttendanceService {
         ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
         date: { gte: start, lt: end },
       },
-      select: { employeeId: true, date: true, status: true, checkIn: true, checkOut: true, attendanceStatus: true },
+      select: { employeeId: true, date: true, status: true, checkIn: true, checkOut: true, attendanceStatus: true, extraMinutes: true, overtimeMinutes: true },
     });
-    const logsByEmployee = new Map<string, { date: Date; status: string; checkIn: Date | null; checkOut: Date | null; attendanceStatus: string | null }[]>();
+    const logsByEmployee = new Map<string, { date: Date; status: string; checkIn: Date | null; checkOut: Date | null; attendanceStatus: string | null; extraMinutes: number; overtimeMinutes: number }[]>();
     for (const log of logs) {
       const arr = logsByEmployee.get(log.employeeId);
       if (arr) arr.push(log);
@@ -1252,6 +1542,13 @@ export class AttendanceService {
       const absent = Math.max(0, totalWorkingDays - classified - uncoveredPaidHolidays);
       const maxLateAllowance = maxLatesByCompany.get(emp.companyId) ?? Number(globalMaxLates?.value ?? MAX_LATES_FALLBACK);
       const latePenalty = computeLatePenalty(lateDayKeys, maxLateAllowance);
+      // Shift-based extra hours: only the new `extraMinutes` column is authoritative.
+      // `overtimeMinutes` is not used here because historical rows contain full worked
+      // minutes (a legacy bug) and would massively inflate the report.
+      const totalExtraMins = (logsByEmployee.get(emp.id) ?? []).reduce(
+        (sum, l) => sum + Math.max(0, Number(l.extraMinutes ?? 0)),
+        0,
+      );
       results.push({
         employeeId: emp.id,
         employeeCode: emp.employeeCode,
@@ -1271,6 +1568,7 @@ export class AttendanceService {
         halfDay,
         onLeave,
         absent,
+        totalExtraMins,
         // false means the log data exceeded the working-day total (e.g. punches on
         // holidays with no matching paid holiday); absent was clamped, so the row
         // does not reconcile.
@@ -1291,6 +1589,11 @@ export class AttendanceService {
     const end = new Date(year, month, 1);
     const logs = await this.prisma.attendanceLog.findMany({
       where: { employeeId, date: { gte: start, lt: end } },
+      include: {
+        dailyWorkReport: {
+          select: { id: true, content: true, status: true, submittedAt: true, updatedAt: true },
+        },
+      },
     });
 
     const workingDaysPerWeek = employee.workingDaysPerWeek ?? 5;
@@ -1313,7 +1616,10 @@ export class AttendanceService {
     const late = uniqueLogs.filter(l => l.status === 'late').length;
     const halfDay = uniqueLogs.filter(l => l.status === 'half_day').length;
     const onLeave = uniqueLogs.filter(l => l.status === 'on_leave').length;
-    const totalOvertimeMins = logs.reduce((s, l) => s + l.overtimeMinutes, 0);
+    // Shift-based extra hours (authoritative). The legacy overtimeMinutes column is
+    // intentionally ignored: historical rows stored full worked minutes there.
+    const totalExtraMins = logs.reduce((s, l) => s + Math.max(0, Number((l as any).extraMinutes ?? 0)), 0);
+    const totalOvertimeMins = totalExtraMins;
 
     // Fetch the employee's company holidays plus shared group_parent holidays for the
     // month and exclude those on working days. Sibling tenant calendars are never borrowed.
@@ -1440,6 +1746,7 @@ export class AttendanceService {
         attendanceStatus: null,
         totalMinutes: null,
         overtimeMinutes: 0,
+        extraMinutes: 0,
         isWithinGeofence: null,
         shiftId: null,
         holiday: h?.name ?? 'Holiday',
@@ -1492,6 +1799,7 @@ export class AttendanceService {
       holidays: paidHolidays,
       paidHolidays,
       totalOvertimeMins,
+      totalExtraMins,
       totalDays: totalWorkingDays,
       logs,
       permissions,
@@ -1994,8 +2302,6 @@ export class AttendanceService {
     const prevCheckOut = req.attendanceLog?.checkOut ?? null;
     const ctx = await this.resolveShiftContext(targetCompanyId, req.employeeId, newCheckIn ?? new Date());
     const policyMap = ctx ? ctx.policyMap : new Map<string, string>();
-    const otThreshold = ctx?.shift.shiftType?.overtimeThresholdMinutes
-      ?? Number(policyMap.get('custom.overtimeThresholdMinutes') ?? 480);
 
     const data: any = {
       checkIn: newCheckIn ?? undefined,
@@ -2017,7 +2323,11 @@ export class AttendanceService {
       if (newCheckOut) {
         const worked = Math.max(0, Math.round((newCheckOut.getTime() - newCheckIn.getTime()) / 60000));
         data.workedMinutes = worked;
-        data.overtimeMinutes = Math.max(0, worked - otThreshold);
+        // Extra hours are measured strictly against the assigned shift duration (snapshot).
+        const requiredForExtra = data.requiredMinutes ?? req.attendanceLog?.requiredMinutes ?? null;
+        const extraMinutes = computeShiftExtraMinutes(worked, requiredForExtra);
+        data.extraMinutes = extraMinutes;
+        data.overtimeMinutes = extraMinutes;
         let attendanceStatus: string | null = req.attendanceLog?.attendanceStatus ?? null;
         const required = data.requiredMinutes ?? req.attendanceLog?.requiredMinutes;
         const incompleteEnabled = policyMap.get('custom.incompleteShiftEnabled') !== 'false';
@@ -2035,6 +2345,7 @@ export class AttendanceService {
         // Out-time blank → still checked in; keep the day open, never flag incomplete.
         data.workedMinutes = null;
         data.overtimeMinutes = 0;
+        data.extraMinutes = 0;
         data.attendanceStatus = null;
       }
     }
@@ -2108,12 +2419,159 @@ export class AttendanceService {
     });
   }
 
-async getGeofence(companyId: string) {
+  /** Company geofence plus (optionally) the effective values for one employee. */
+  async getGeofence(companyId: string, employeeId?: string) {
     const c = await this.prisma.company.findUnique({
       where: { id: companyId },
       select: { geofenceLat: true, geofenceLng: true, geofenceRadius: true },
     });
-    return c;
+    if (!c) return c;
+    if (!employeeId) return c;
+
+    const employee = await this.prisma.employee.findFirst({
+      where: { id: employeeId, companyId },
+      select: { geofenceLat: true, geofenceLng: true, geofenceRadius: true, useCompanyGeofence: true },
+    });
+    if (!employee) return c;
+
+    const useCompany = employee.useCompanyGeofence !== false;
+    return {
+      ...c,
+      employeeId,
+      useCompanyGeofence: useCompany,
+      employeeGeofenceLat: employee.geofenceLat,
+      employeeGeofenceLng: employee.geofenceLng,
+      employeeGeofenceRadius: employee.geofenceRadius,
+      geofenceLat: !useCompany && employee.geofenceLat != null ? employee.geofenceLat : c.geofenceLat,
+      geofenceLng: !useCompany && employee.geofenceLng != null ? employee.geofenceLng : c.geofenceLng,
+      geofenceRadius: employee.geofenceRadius ?? c.geofenceRadius ?? 500,
+    };
+  }
+
+  /** Per-employee geofence override. `useCompanyGeofence` toggles inheritance of the
+   *  office centre; the radius override always applies when set. */
+  async getEmployeeGeofence(companyId: string, employeeId: string, userId?: string) {
+    const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
+    const employee = await this.prisma.employee.findFirst({
+      where: groupWide ? { id: employeeId } : { id: employeeId, companyId },
+      select: {
+        id: true, firstName: true, lastName: true, employeeCode: true,
+        geofenceLat: true, geofenceLng: true, geofenceRadius: true, useCompanyGeofence: true,
+        companyId: true,
+      },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+    const targetCompanyId = employee.companyId || companyId;
+    const company = await this.prisma.company.findUnique({
+      where: { id: targetCompanyId },
+      select: { geofenceLat: true, geofenceLng: true, geofenceRadius: true },
+    });
+    const useCompany = employee.useCompanyGeofence !== false;
+    return {
+      employeeId: employee.id,
+      employeeName: `${employee.firstName} ${employee.lastName ?? ''}`.trim(),
+      employeeCode: employee.employeeCode,
+      companyId: targetCompanyId,
+      useCompanyGeofence: useCompany,
+      geofenceLat: employee.geofenceLat,
+      geofenceLng: employee.geofenceLng,
+      geofenceRadius: employee.geofenceRadius,
+      companyGeofenceLat: company?.geofenceLat ?? null,
+      companyGeofenceLng: company?.geofenceLng ?? null,
+      companyGeofenceRadius: company?.geofenceRadius ?? null,
+      effectiveLat: !useCompany && employee.geofenceLat != null ? employee.geofenceLat : company?.geofenceLat ?? null,
+      effectiveLng: !useCompany && employee.geofenceLng != null ? employee.geofenceLng : company?.geofenceLng ?? null,
+      effectiveRadius: employee.geofenceRadius ?? company?.geofenceRadius ?? 500,
+    };
+  }
+
+  async setEmployeeGeofence(
+    companyId: string,
+    employeeId: string,
+    data: { lat?: number | null; lng?: number | null; radius?: number | null; useCompanyGeofence?: boolean },
+    userId?: string,
+  ) {
+    const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
+    const employee = await this.prisma.employee.findFirst({
+      where: groupWide ? { id: employeeId } : { id: employeeId, companyId },
+      select: { id: true, companyId: true },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+    if (data.radius != null && (Number.isNaN(Number(data.radius)) || Number(data.radius) < 0 || Number(data.radius) > 100000)) {
+      throw new BadRequestException('Radius must be between 0 and 100000 metres');
+    }
+    const updated = await this.prisma.employee.update({
+      where: { id: employeeId },
+      data: {
+        ...(data.lat !== undefined ? { geofenceLat: data.lat == null ? null : Number(data.lat) } : {}),
+        ...(data.lng !== undefined ? { geofenceLng: data.lng == null ? null : Number(data.lng) } : {}),
+        ...(data.radius !== undefined ? { geofenceRadius: data.radius == null ? null : Number(data.radius) } : {}),
+        ...(data.useCompanyGeofence !== undefined ? { useCompanyGeofence: data.useCompanyGeofence } : {}),
+      },
+      select: { id: true, geofenceLat: true, geofenceLng: true, geofenceRadius: true, useCompanyGeofence: true, companyId: true },
+    });
+    await this.prisma.attendanceAudit.create({
+      data: {
+        companyId: updated.companyId || companyId,
+        employeeId,
+        action: 'GEOFENCE_OVERRIDE_UPDATED',
+        actorId: userId ?? null,
+        actorRole: 'hr',
+        notes: `Per-employee geofence updated: lat=${updated.geofenceLat ?? '-'}, lng=${updated.geofenceLng ?? '-'}, radius=${updated.geofenceRadius ?? '-'}, useCompany=${updated.useCompanyGeofence}`,
+      },
+    });
+    return updated;
+  }
+
+  /** Bulk-update geofence overrides for multiple selected employees. */
+  async setBulkEmployeeGeofence(
+    companyId: string,
+    employeeIds: string[],
+    data: { lat?: number | null; lng?: number | null; radius?: number | null; useCompanyGeofence?: boolean },
+    userId?: string,
+  ) {
+    const uniqueIds = Array.from(new Set(employeeIds.filter(Boolean)));
+    if (uniqueIds.length === 0) throw new BadRequestException('Select at least one employee');
+    const results: Awaited<ReturnType<AttendanceService['setEmployeeGeofence']>>[] = [];
+    for (const id of uniqueIds) {
+      results.push(await this.setEmployeeGeofence(companyId, id, data, userId));
+    }
+    return { updated: results.length, employees: results };
+  }
+
+  /** Authorized retrieval of a check-in photo (own employee or HR/Admin in company scope). */
+  async getCheckInPhoto(companyId: string, logId: string, userId: string) {
+    const groupWide = await isGroupWideUser(this.prisma, userId);
+    const log = await this.prisma.attendanceLog.findUnique({
+      where: { id: logId },
+      select: {
+        id: true,
+        employeeId: true,
+        checkInPhotoUrl: true,
+        checkInPhotoCapturedAt: true,
+        latitude: true,
+        longitude: true,
+        locationAccuracy: true,
+        distanceMeters: true,
+        isWithinGeofence: true,
+        employee: { select: { companyId: true } },
+      },
+    });
+    if (!log) throw new NotFoundException('Attendance log not found');
+    if (!groupWide && log.employee.companyId !== companyId) {
+      throw new ForbiddenException('Attendance log does not belong to this company');
+    }
+    return {
+      logId: log.id,
+      employeeId: log.employeeId,
+      photoUrl: log.checkInPhotoUrl,
+      capturedAt: log.checkInPhotoCapturedAt,
+      latitude: log.latitude,
+      longitude: log.longitude,
+      locationAccuracy: log.locationAccuracy,
+      distanceMeters: log.distanceMeters,
+      isWithinGeofence: log.isWithinGeofence,
+    };
   }
 
   /** Company-level attendance policy map (literal keys) — single source of truth for rule flags. */

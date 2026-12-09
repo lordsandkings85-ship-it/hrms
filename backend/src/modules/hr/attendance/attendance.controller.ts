@@ -1,29 +1,77 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
 import { CurrentUser, AuthUser } from '../../../common/decorators/current-user.decorator';
 import { AttendanceService } from './attendance.service';
+import { DailyWorkReportsService } from './daily-work-reports.service';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('attendance')
 export class AttendanceController {
-  constructor(private attendanceService: AttendanceService) {}
+  constructor(
+    private attendanceService: AttendanceService,
+    private dailyWorkReports: DailyWorkReportsService,
+  ) {}
 
   @Post('check-in')
   @Permissions({ module: 'attendance', action: 'create' })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
   checkIn(
     @CurrentUser() user: AuthUser,
-    @Body() body: { employeeId: string; method: string; lat?: number; lng?: number; macAddress?: string },
+    @Body() body: {
+      employeeId: string; method: string; lat?: number | string; lng?: number | string; macAddress?: string;
+      photoUrl?: string; locationAccuracy?: number | string;
+    },
     @Req() req: any,
+    @UploadedFile() file?: { mimetype: string; buffer: Buffer },
   ) {
     const mac = body.macAddress || (req?.headers?.['x-device-mac'] as string) || undefined;
-    return this.attendanceService.checkIn(user.companyId, body.employeeId, body.method, body.lat, body.lng, user.userId, mac);
+    const num = (v?: number | string) => (v !== undefined && v !== null && v !== '' ? Number(v) : undefined);
+    let photoUrl = body.photoUrl;
+    if (!photoUrl && file?.buffer) {
+      const allowed = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+      if (!allowed.has(file.mimetype?.toLowerCase())) {
+        throw new BadRequestException('Invalid check-in photo format (PNG, JPEG, or WebP required)');
+      }
+      photoUrl = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    }
+    return this.attendanceService.checkIn(
+      user.companyId,
+      body.employeeId,
+      body.method,
+      num(body.lat),
+      num(body.lng),
+      user.userId,
+      mac,
+      photoUrl,
+      num(body.locationAccuracy),
+    );
+  }
+
+  @Get('check-in/photo/:logId')
+  @Permissions({ module: 'attendance', action: 'view' })
+  getCheckInPhoto(@CurrentUser() user: AuthUser, @Param('logId') logId: string) {
+    return this.attendanceService.getCheckInPhoto(user.companyId, logId, user.userId);
   }
 
   @Post('check-out/:logId')
-  checkOut(@CurrentUser() user: AuthUser, @Param('logId') logId: string) {
-    return this.attendanceService.checkOut(user.companyId, logId, user.userId);
+  checkOut(
+    @CurrentUser() user: AuthUser,
+    @Param('logId') logId: string,
+    @Body() body?: { reportContent?: string; lat?: number; lng?: number },
+  ) {
+    return this.attendanceService.checkOut(user.companyId, logId, user.userId, body || undefined);
+  }
+
+  @Post('check-out-no-work/:logId')
+  checkOutNoWork(
+    @CurrentUser() user: AuthUser,
+    @Param('logId') logId: string,
+    @Body() body: { reason: string },
+  ) {
+    return this.attendanceService.checkOutNoWork(user.companyId, logId, user.userId, body?.reason);
   }
 
   @Post('manual')
@@ -221,7 +269,75 @@ export class AttendanceController {
   }
 
   @Get('geofence')
-  getGeofence(@CurrentUser() user: AuthUser) {
-    return this.attendanceService.getGeofence(user.companyId);
+  getGeofence(@CurrentUser() user: AuthUser, @Query('employeeId') employeeId?: string) {
+    return this.attendanceService.getGeofence(user.companyId, employeeId);
+  }
+
+  @Get('geofence/employee/:employeeId')
+  @Permissions({ module: 'attendance', action: 'view' })
+  getEmployeeGeofence(@CurrentUser() user: AuthUser, @Param('employeeId') employeeId: string) {
+    return this.attendanceService.getEmployeeGeofence(user.companyId, employeeId, user.userId);
+  }
+
+  @Post('geofence/employee/:employeeId')
+  @Permissions({ module: 'attendance', action: 'edit' })
+  setEmployeeGeofence(
+    @CurrentUser() user: AuthUser,
+    @Param('employeeId') employeeId: string,
+    @Body() body: { lat?: number | null; lng?: number | null; radius?: number | null; useCompanyGeofence?: boolean },
+  ) {
+    return this.attendanceService.setEmployeeGeofence(user.companyId, employeeId, body, user.userId);
+  }
+
+  @Post('geofence/employees/bulk')
+  @Permissions({ module: 'attendance', action: 'edit' })
+  setBulkEmployeeGeofence(
+    @CurrentUser() user: AuthUser,
+    @Body() body: { employeeIds: string[]; lat?: number | null; lng?: number | null; radius?: number | null; useCompanyGeofence?: boolean },
+  ) {
+    return this.attendanceService.setBulkEmployeeGeofence(user.companyId, body.employeeIds || [], body, user.userId);
+  }
+
+  // ---- Daily work reports -------------------------------------------------
+
+  @Post('daily-report')
+  submitDailyReport(
+    @CurrentUser() user: AuthUser,
+    @Body() body: { employeeId: string; content: string; date?: string; attendanceLogId?: string },
+  ) {
+    return this.dailyWorkReports.upsert(user.companyId, body.employeeId, body, user.userId);
+  }
+
+  @Get('daily-report/my')
+  myDailyReports(
+    @CurrentUser() user: AuthUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.dailyWorkReports.listMineForUser(user.userId, from, to);
+  }
+
+  @Get('daily-report')
+  @Permissions({ module: 'attendance', action: 'view' })
+  listDailyReports(
+    @CurrentUser() user: AuthUser,
+    @Query('employeeId') employeeId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('search') search?: string,
+    @Query('checkoutType') checkoutType?: string,
+  ) {
+    return this.dailyWorkReports.listForCompany(
+      user.companyId,
+      { employeeId, departmentId, from, to, search, checkoutType },
+      user.userId,
+    );
+  }
+
+  @Get('daily-report/:id')
+  @Permissions({ module: 'attendance', action: 'view' })
+  getDailyReport(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.dailyWorkReports.get(user.companyId, id, user.userId);
   }
 }

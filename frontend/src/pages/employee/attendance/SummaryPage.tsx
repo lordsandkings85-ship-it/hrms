@@ -107,7 +107,7 @@ function AdminSummary() {
     late: uniqueLogs.filter((l: any) => l.status === 'late').length,
     halfDay: uniqueLogs.filter((l: any) => l.status === 'half_day').length,
     onLeave: uniqueLogs.filter((l: any) => l.status === 'on_leave').length,
-    totalOvertimeMins: filtered.reduce((s: number, l: any) => s + (l.overtimeMinutes || 0), 0),
+    totalExtraMins: filtered.reduce((s: number, l: any) => s + (l.extraMinutes || 0), 0),
     total: filtered.length,
   };
 
@@ -126,7 +126,7 @@ function AdminSummary() {
     onLeave: number;
     absent: number;
     totalMins: number;
-    overtimeMins: number;
+    extraMins: number;
   }
 
   const personMap = new Map<string, PersonRow>();
@@ -147,12 +147,12 @@ function AdminSummary() {
         department: log.employee?.department?.name || '--',
         logs: [],
         daysWorked: 0, present: 0, late: 0, halfDay: 0, onLeave: 0, absent: 0,
-        totalMins: 0, overtimeMins: 0,
+        totalMins: 0, extraMins: 0,
       };
       personMap.set(log.employeeId, row);
     }
     row.logs.push(log);
-    row.overtimeMins += log.overtimeMinutes || 0;
+    row.extraMins += log.extraMinutes || 0;
     if (log.checkIn && log.checkOut) {
       const a = new Date(log.checkIn).getTime();
       const b = new Date(log.checkOut).getTime();
@@ -200,7 +200,7 @@ function AdminSummary() {
       department: w.department || '--',
       logs: [],
       daysWorked: 0, present: 0, late: 0, halfDay: 0, onLeave: 0, absent: 0,
-      totalMins: 0, overtimeMins: 0,
+      totalMins: 0, extraMins: 0,
     });
   }
   const personRows = Array.from(personMap.values()).sort((a, b) =>
@@ -256,6 +256,7 @@ function AdminSummary() {
       halfDay: w.halfDay,
       onLeave: w.onLeave,
       absent: w.absent,
+      totalExtraMins: w.totalExtraMins,
       reconciles: w.reconciles,
     };
   };
@@ -328,9 +329,9 @@ function AdminSummary() {
     { key: 'totalHours', header: 'Total Hours', render: (p: any) => (
       <span className="font-mono text-xs font-bold text-[var(--text-primary)]">{fmtHours(p.totalMins)}</span>
     )},
-    { key: 'overtime', header: 'Overtime', render: (p: any) => (
-      <span className={`font-mono text-xs font-bold ${p.overtimeMins ? 'text-purple-500' : 'text-slate-400'}`}>
-        {p.overtimeMins ? `${Math.round(p.overtimeMins / 60 * 10) / 10}h` : '--'}
+    { key: 'overtime', header: 'Extra Hours', render: (p: any) => (
+      <span className={`font-mono text-xs font-bold ${p.extraMins ? 'text-purple-500' : 'text-slate-400'}`}>
+        {p.extraMins ? `${Math.round(p.extraMins / 60 * 10) / 10}h` : '--'}
       </span>
     )},
   ];
@@ -354,6 +355,16 @@ function AdminSummary() {
     )},
     { key: 'hours', header: 'Hours', render: (row: any) => (
       <span className="font-mono text-xs font-bold text-[var(--text-primary)]">{fmtDuration(row.checkIn, row.checkOut)}</span>
+    )},
+    { key: 'extra', header: 'Extra Hours', render: (row: any) => (
+      <span className={`font-mono text-xs font-bold ${row.extraMinutes ? 'text-purple-500' : 'text-slate-400'}`}>
+        {row.checkOut && row.extraMinutes ? `${Math.round((row.extraMinutes / 60) * 10) / 10}h` : '--'}
+      </span>
+    )},
+    { key: 'checkoutType', header: 'Checkout', render: (row: any) => (
+      <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${row.checkoutType === 'NO_WORK' ? 'bg-amber-500/10 text-amber-500' : 'bg-slate-100 dark:bg-slate-800 text-[var(--text-muted)]'}`}>
+        {row.checkoutType === 'NO_WORK' ? 'No Work' : 'Normal'}
+      </span>
     )},
     { key: 'method', header: 'Method', render: (row: any) => (
       <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 capitalize">{row.method || 'WEB'}</span>
@@ -462,8 +473,8 @@ function AdminSummary() {
                 <ClockIcon size={24} />
               </div>
               <div>
-                <p className="text-sm font-bold text-slate-500 uppercase tracking-wider">Overtime (hrs)</p>
-                <h2 className="text-2xl font-black text-slate-900 dark:text-white">{Math.round(summaryStats.totalOvertimeMins / 60 * 10) / 10}</h2>
+                <p className="text-sm font-bold text-slate-500 uppercase tracking-wider">Extra Hours</p>
+                <h2 className="text-2xl font-black text-slate-900 dark:text-white">{Math.round(summaryStats.totalExtraMins / 60 * 10) / 10}</h2>
               </div>
             </div>
           </div>
@@ -569,6 +580,7 @@ function EmployeeSummary() {
         absent: summary.absent,
         holidays: summary.holidays,
         totalOvertimeMins: summary.totalOvertimeMins,
+        totalExtraMins: summary.totalExtraMins,
       },
       logs: summary.logs || [],
       permissions: summary.permissions || [],
@@ -642,6 +654,7 @@ function EmployeeSummary() {
                   { label: 'Absent', value: summary.absent, color: 'var(--danger)' },
                   { label: 'Paid Holidays', value: summary.paidHolidays ?? summary.holidays ?? 0, color: '#8b5cf6' },
                   { label: 'Permission', value: summary.permissions?.length ?? 0, color: 'var(--info)' },
+                  { label: 'Extra Hours', value: `${Math.round(((summary.totalExtraMins ?? 0) / 60) * 10) / 10} h`, color: 'var(--warning)' },
                 ].map(row => (
                   <div key={row.label} className="flex items-center gap-2">
                     <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: row.color }} />
@@ -679,6 +692,16 @@ function EmployeeSummary() {
                 )},
                 { key: 'hours', header: 'Hours', render: (row: any) => (
                   <span className="font-mono text-xs font-bold text-[var(--text-primary)]">{fmtDuration(row.checkIn, row.checkOut)}</span>
+                )},
+                { key: 'extra', header: 'Extra Hours', render: (row: any) => (
+                  <span className={`font-mono text-xs font-bold ${row.extraMinutes ? 'text-purple-500' : 'text-slate-400'}`}>
+                    {row.checkOut && row.extraMinutes ? `${Math.round((row.extraMinutes / 60) * 10) / 10}h` : '--'}
+                  </span>
+                )},
+                { key: 'checkoutType', header: 'Checkout', render: (row: any) => (
+                  <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${row.checkoutType === 'NO_WORK' ? 'bg-amber-500/10 text-amber-500' : 'bg-slate-100 dark:bg-slate-800 text-[var(--text-muted)]'}`}>
+                    {row.checkoutType === 'NO_WORK' ? 'No Work' : 'Normal'}
+                  </span>
                 )},
                 { key: 'method', header: 'Method', render: (row: any) => (
                   <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 capitalize">{row.method || 'WEB'}</span>

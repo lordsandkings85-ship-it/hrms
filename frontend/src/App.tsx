@@ -33,6 +33,7 @@ const CustomAttendancePage   = lazy(() => import('./pages/employee/attendance/Cu
 const OvertimePage           = lazy(() => import('./pages/employee/attendance/OvertimePage'));
 const GeofencePage           = lazy(() => import('./pages/employee/attendance/GeofencePage'));
 const DailyReportPage        = lazy(() => import('./pages/employee/attendance/DailyReportPage'));
+const DailyWorkReportsPage   = lazy(() => import('./pages/employee/attendance/DailyWorkReportsPage'));
 const SummaryPage            = lazy(() => import('./pages/employee/attendance/SummaryPage'));
 const EmployeeCorrectionPage = lazy(() => import('./pages/employee/attendance/EmployeeCorrectionPage'));
 const MyAttendancePage       = lazy(() => import('./pages/employee/attendance/MyAttendancePage'));
@@ -258,7 +259,8 @@ export default function App() {
           { path: 'attendance/policy',                El: AttendancePolicyPage },
           { path: 'attendance/overtime',              El: OvertimePage },
           { path: 'attendance/geofence',              El: GeofencePage },
-          { path: 'attendance/daily-report',          El: DailyReportPage },
+          { path: 'attendance/daily-report',          El: DailyReportPage },                                
+          { path: 'attendance/work-reports',          El: DailyWorkReportsPage },                           
           { path: 'attendance/summary',               El: SummaryPage },
           { path: 'attendance/view',                  El: MyViewAttendancePage },
           { path: 'attendance/my',                    El: MyAttendancePage },

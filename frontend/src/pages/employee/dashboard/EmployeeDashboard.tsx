@@ -14,6 +14,7 @@ import { useServerTime } from '../../../hooks/useServerTime';
 import { useShiftRemaining, fmtShiftHM } from '../../../hooks/useShiftRemaining';
 import { getServerDate, getServerYear, getServerMonth } from '../../../utils/serverTime';
 import { fmtDate, fmt24To12, fmtDateShort, sortPayslipsNewestFirst } from '../../../utils/formatDate';
+import { CheckoutDialog } from '../../../components/attendance/CheckoutDialog';
 
 const LiveClock = React.memo(function LiveClock() {
    const { now } = useServerTime();
@@ -31,6 +32,7 @@ export default function EmployeeDashboard() {
    const currentMonth = getServerMonth();
    const navigate = useNavigate();
    const [previewingPayslipId, setPreviewingPayslipId] = useState<string | null>(null);
+   const [checkoutOpen, setCheckoutOpen] = useState(false);
 
    const { data: salaryStructure } = useQuery({
       queryKey: ['salary-structure', emp?.id],
@@ -270,12 +272,12 @@ export default function EmployeeDashboard() {
                <button
                   onClick={() => {
                       if (todayLog?.id) {
-                         checkOutMutation.mutate(todayLog.id);
+                         setCheckoutOpen(true);
                       } else {
                          toastError('No active check-in session found to check out.');
                       }
                   }}
-                  disabled={checkOutMutation.isPending || !checkedIn}
+                  disabled={!checkedIn}
                   className="btn-secondary text-sm hover:scale-105 transition-transform duration-300 border-red-200 text-red-650 hover:bg-red-50 hover:border-red-300 dark:border-red-900/30 dark:text-red-400 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
                >
                   <Clock size={15} /> Check Out
@@ -365,6 +367,11 @@ export default function EmployeeDashboard() {
                         Weekly-off work credited
                      </span>
                   )}
+                  {(todayStatus.extraMinutes ?? 0) > 0 && (
+                     <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-purple-500/10 text-purple-500">
+                        Extra: +{fmtMin(todayStatus.extraMinutes)}
+                     </span>
+                  )}
                </div>
 
                {todayStatus.attendanceStatus === 'OFF_DAY_OR_INCOMPLETE' &&
@@ -408,6 +415,7 @@ export default function EmployeeDashboard() {
                            { label: 'Absent', value: summary.absent ?? 0, color: 'var(--danger)' },
                            { label: 'Half Day', value: summary.halfDay ?? 0, color: 'var(--info)' },
                            { label: 'Paid Holidays', value: summary.paidHolidays ?? summary.holidays ?? 0, color: '#8b5cf6' },
+                           { label: 'Extra Hours', value: `${Math.round(((summary.totalExtraMins ?? 0) / 60) * 10) / 10} h`, color: '#a855f7' },
                         ].map(row => (
                            <div key={row.label} className="flex items-center gap-2">
                               <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: row.color }} />
@@ -608,6 +616,13 @@ export default function EmployeeDashboard() {
             open={!!previewingPayslipId}
             onClose={() => setPreviewingPayslipId(null)}
             payslipId={previewingPayslipId}
+         />
+         <CheckoutDialog
+            open={checkoutOpen}
+            onClose={() => setCheckoutOpen(false)}
+            logId={todayLog?.id}
+            employeeId={emp.id}
+            todayStatus={todayStatus}
          />
       </div>
    );

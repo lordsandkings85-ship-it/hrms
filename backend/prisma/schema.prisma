@@ -83,8 +83,15 @@ model AttendanceLog {
   macAddress           String?
   latitude             Float?
   longitude            Float?
+  locationAccuracy     Float?
+  distanceMeters       Float?
+  checkInPhotoUrl      String?                 @db.Text
+  checkInPhotoCapturedAt DateTime?
   status               String                  @default("present")
   overtimeMinutes      Int                     @default(0)
+  extraMinutes         Int                     @default(0)
+  checkoutType         String                  @default("NORMAL")
+  noWorkReason         String?                 @db.Text
   correctionOf         String?
   isWithinGeofence     Boolean?
   regularizationNote   String?
@@ -104,9 +111,11 @@ model AttendanceLog {
   regularizations      RegularizationRequest[]
   attendanceAudits     AttendanceAudit[]
   compOffBalances      CompOffBalance[]
+  dailyWorkReport      DailyWorkReport?
 
   @@unique([employeeId, date])
   @@index([shiftId])
+  @@index([checkoutType])
 }
 
 model RegularizationRequest {
@@ -123,6 +132,28 @@ model RegularizationRequest {
   createdAt         DateTime      @default(now())
   attendanceLog     AttendanceLog @relation(fields: [attendanceLogId], references: [id], onDelete: Cascade)
   employee          Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+/// Daily work report submitted by an employee at checkout (or later correction).
+/// Kept separate from the attendance punch log so a report is never lost if the
+/// attendance record is edited or a regularization is raised.
+model DailyWorkReport {
+  id              String         @id @default(uuid())
+  companyId       String
+  employeeId      String
+  attendanceLogId String?        @unique
+  date            DateTime
+  content         String         @db.Text
+  status          String         @default("submitted") // submitted | amended
+  submittedAt     DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee        Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  attendanceLog   AttendanceLog? @relation(fields: [attendanceLogId], references: [id], onDelete: SetNull)
+
+  @@unique([employeeId, date])
+  @@index([companyId, date])
+  @@index([employeeId, date])
 }
 
 model PermissionRequest {
@@ -356,6 +387,7 @@ model Company {
   permissionRequests      PermissionRequest[]
   leaveMonthlyBalances    LeaveMonthlyBalance[]
   Payslip                 Payslip[]
+  dailyWorkReports        DailyWorkReport[]
 }
 
 model CourseEnrollment {
@@ -418,6 +450,10 @@ model Employee {
   managerId               String?
   employmentType          String?
   workLocation            String?
+  geofenceLat             Float?
+  geofenceLng             Float?
+  geofenceRadius          Float?
+  useCompanyGeofence      Boolean                     @default(true)
   status                  String                      @default("active")
   isSystem                Boolean                     @default(false)
   skills                  Json?
@@ -497,6 +533,7 @@ model Employee {
   permissionRequests      PermissionRequest[]
   leaveMonthlyBalances    LeaveMonthlyBalance[]
   companyHistory          EmployeeCompanyHistory[]
+  dailyWorkReports        DailyWorkReport[]
 
   @@unique([companyId, employeeCode])
   @@index([companyId, status])
