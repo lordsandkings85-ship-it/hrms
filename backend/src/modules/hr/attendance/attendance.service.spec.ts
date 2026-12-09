@@ -1331,21 +1331,30 @@ describe('AttendanceService.checkIn — per-employee geofence & photo validation
     ).rejects.toThrow('Invalid check-in photo format');
   });
 
-  it('requires check-in photo when custom.requireCheckInPhoto is true', async () => {
-    const { service } = buildCheckInService({}, [{ key: 'custom.requireCheckInPhoto', value: 'true' }]);
+  it('requires check-in photo by default unless explicitly disabled in policy', async () => {
+    const { service } = buildCheckInService({}, []);
     await expect(
       service.checkIn('c-1', 'e-1', 'WEB', 12.9716, 77.5946, 'u-1'),
-    ).rejects.toThrow('Check-in photo is required by company attendance policy');
+    ).rejects.toThrow('Check-in photo is required');
   });
 
   it('requires GPS when geo policy is Yes and rejects invalid coordinates', async () => {
     const { service } = buildCheckInService({}, [{ key: 'geo', value: 'Yes' }]);
+    const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
     await expect(
-      service.checkIn('c-1', 'e-1', 'WEB', undefined, undefined, 'u-1'),
+      service.checkIn('c-1', 'e-1', 'WEB', undefined, undefined, 'u-1', undefined, photo),
     ).rejects.toThrow('GPS location is required for check-in');
     await expect(
-      service.checkIn('c-1', 'e-1', 'WEB', 999, 77.5946, 'u-1'),
+      service.checkIn('c-1', 'e-1', 'WEB', 999, 77.5946, 'u-1', undefined, photo),
     ).rejects.toThrow('Invalid GPS coordinates');
+  });
+
+  it('accepts realistic compressed camera photos larger than 64 KB', async () => {
+    const { service, prisma } = buildCheckInService();
+    const bigPhoto = `data:image/jpeg;base64,${'A'.repeat(80_000)}`;
+    const res = await service.checkIn('c-1', 'e-1', 'WEB', 12.9716, 77.5946, 'u-1', undefined, bigPhoto, 8);
+    expect(res.checkInPhotoUrl).toBe(bigPhoto);
+    expect(prisma.attendanceLog.create).toHaveBeenCalled();
   });
 
   it('writes an audit trail entry when checking in outside geofence or with photo/GPS', async () => {

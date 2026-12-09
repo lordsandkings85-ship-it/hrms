@@ -85,7 +85,7 @@ model AttendanceLog {
   longitude            Float?
   locationAccuracy     Float?
   distanceMeters       Float?
-  checkInPhotoUrl      String?                 @db.Text
+  checkInPhotoUrl      String?                 @db.MediumText
   checkInPhotoCapturedAt DateTime?
   status               String                  @default("present")
   overtimeMinutes      Int                     @default(0)

@@ -249,7 +249,8 @@ function EmployeeDailyAttendance() {
     onError: (err: any) => toastError(err.message || 'Check-in failed'),
   });
 
-  const activeLog = logs?.find((l: any) => !l.checkOut);
+  const activeLog = logs?.find((l: any) => !!l.checkIn && !l.checkOut);
+  const alreadyCheckedIn = !!logs?.some((l: any) => !!l.checkIn);
 
   const columns: Column<any>[] = [
     { key: 'date', header: 'Date', render: (row: any) => <span className="font-bold text-slate-800 dark:text-slate-200">{fmtDate(row.date)}</span> },
@@ -286,7 +287,7 @@ function EmployeeDailyAttendance() {
             <p className="text-sm text-slate-500 font-medium">Record and track your daily work hours.</p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <button onClick={() => setCheckInOpen(true)} disabled={!!activeLog}
+            <button onClick={() => setCheckInOpen(true)} disabled={alreadyCheckedIn}
               className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold shadow-sm shadow-indigo-600/20 transition-all">
               <Fingerprint size={16} /> Web Check-In
             </button>

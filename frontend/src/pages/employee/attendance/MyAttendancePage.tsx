@@ -172,8 +172,8 @@ export default function MyAttendancePage() {
 
 
 
-  // Check check-in status
-  const activeLog = todayLogs?.find((log: any) => !log.checkOut);
+  // Check check-in status (ignore auto-absent rows with checkIn: null)
+  const activeLog = todayLogs?.find((log: any) => !!log.checkIn && !log.checkOut);
   const isCheckedIn = !!activeLog;
 
   // Mutations
@@ -399,12 +399,12 @@ export default function MyAttendancePage() {
                     : 'Check in to record your shift timings for today.'}
                 </p>
               </div>
-              {/* Check-in photo (live camera capture or file upload) */}
+              {/* Mandatory live-camera check-in photo */}
               {!isCheckedIn && (
                 <CheckInPhotoCapture
                   value={photoDataUrl}
                   onChange={setPhotoDataUrl}
-                  required={!!todayStatus?.requireCheckInPhoto}
+                  required={todayStatus?.requireCheckInPhoto !== false}
                   geotagText={
                     gpsCoords
                       ? `GPS: ${gpsCoords.lat.toFixed(5)}, ${gpsCoords.lng.toFixed(5)}${gpsAccuracy != null ? ` (±${gpsAccuracy}m)` : ''}`
@@ -424,8 +424,9 @@ export default function MyAttendancePage() {
                 ) : (
                   <button
                     onClick={() => checkInMutation.mutate()}
-                    disabled={checkInMutation.isPending}
-                    className="w-full flex items-center justify-center gap-2 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-medium transition-all shadow-lg shadow-indigo-500/20"
+                    disabled={checkInMutation.isPending || (todayStatus?.requireCheckInPhoto !== false && !photoDataUrl)}
+                    title={todayStatus?.requireCheckInPhoto !== false && !photoDataUrl ? 'Capture a live camera photo before checking in' : 'Check In Now'}
+                    className="w-full flex items-center justify-center gap-2 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-medium transition-all shadow-lg shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Play size={16} /> Check In Now
                   </button>

@@ -116,7 +116,7 @@ export function CheckInDialog({
     onError: (err: any) => toastError(err?.message || 'Failed to check in'),
   });
 
-  const photoRequired = !!todayStatus?.requireCheckInPhoto;
+  const photoRequired = todayStatus?.requireCheckInPhoto !== false;
   const gpsRequired = !!todayStatus?.requireGps;
   const canSubmit =
     !checkInMutation.isPending &&

@@ -170,8 +170,8 @@ export default function EmployeeDashboard() {
    const presentDays = summary ? summary.present + summary.late + (summary.halfDay * 0.5) : 0;
    const totalExpected = summary ? summary.totalDays : 0;
 
-   // Check if currently checked in
-   const todayLog = todayLogs?.find((l: any) => !l.checkOut);
+   // Check if currently checked in (ignore auto-absent rows that have checkIn: null)
+   const todayLog = todayLogs?.find((l: any) => !!l.checkIn && !l.checkOut);
    const checkedIn = !!todayLog;
 
    const fmtMin = (m?: number | null) => {

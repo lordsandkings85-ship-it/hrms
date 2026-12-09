@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Upload, X, Video, Check } from 'lucide-react';
-import { compressPhoto } from '../../utils/imageCompressor';
+import { Camera, X, Video, Check } from 'lucide-react';
 import { useToast } from '../ui/ToastProvider';
 
 interface CheckInPhotoCaptureProps {
@@ -11,23 +10,75 @@ interface CheckInPhotoCaptureProps {
 }
 
 /**
- * Reusable check-in photo widget supporting both live webcam/camera capture
- * (via getUserMedia) and image file upload (with client-side JPEG compression).
+ * Acquire a webcam MediaStream with fallback from 640x480 user-facing
+ * constraints to generic `{ video: true }` and finally alternate videoinput
+ * devices (avoids Windows Chrome "Timeout starting video source" when a
+ * default IR/virtual camera stalls).
+ */
+async function acquireCameraStream(preferredDeviceId?: string): Promise<MediaStream> {
+  if (preferredDeviceId) {
+    return navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: preferredDeviceId } },
+      audio: false,
+    });
+  }
+
+  const attempts: MediaStreamConstraints[] = [
+    { video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+    { video: true, audio: false },
+  ];
+
+  let lastError: any = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err: any) {
+      lastError = err;
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        throw err;
+      }
+    }
+  }
+
+  // Fallback across any alternate cameras if the system default camera timed out.
+  if (navigator.mediaDevices.enumerateDevices) {
+    const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const cams = all.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    for (const cam of cams) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: cam.deviceId } },
+          audio: false,
+        });
+      } catch (err: any) {
+        lastError = err;
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+/**
+ * Mandatory live-camera photo capture widget for check-in.
+ * Uses navigator.mediaDevices.getUserMedia so employees capture a live
+ * camera photo directly (file uploads are intentionally disabled).
  */
 export function CheckInPhotoCapture({
   value,
   onChange,
-  required = false,
+  required = true,
   geotagText,
 }: CheckInPhotoCaptureProps) {
   const { error: toastError } = useToast();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [startingCamera, setStartingCamera] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -53,21 +104,44 @@ export function CheckInPhotoCapture({
     }
   }, [cameraOpen]);
 
-  const openCamera = async () => {
+  const refreshCameraList = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const videoDevices = list.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    setCameras(videoDevices);
+  };
+
+  const openCamera = async (deviceId?: string) => {
+    if (startingCamera) return;
     setCameraError(null);
+    stopCamera();
+
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Live camera is unavailable in this browser; please upload a photo instead.');
+      setCameraError('Live camera is unavailable in this browser. Please allow camera access on HTTPS or localhost.');
       return;
     }
+
+    setStartingCamera(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
-        audio: false,
-      });
+      const stream = await acquireCameraStream(deviceId || undefined);
       streamRef.current = stream;
+      const activeTrack = stream.getVideoTracks()[0];
+      const activeDeviceId = activeTrack?.getSettings?.().deviceId;
+      if (activeDeviceId) setSelectedDeviceId(activeDeviceId);
       setCameraOpen(true);
+      await refreshCameraList();
     } catch (err: any) {
-      setCameraError(err?.message || 'Camera permission denied or no camera detected.');
+      await refreshCameraList();
+      const raw = err?.message || '';
+      if (/timeout starting video source/i.test(raw) || err?.name === 'AbortError' || err?.name === 'NotReadableError') {
+        setCameraError(
+          'Camera timed out ("Timeout starting video source"). Close any other app/tab using the webcam (Zoom, Teams, Camera) or select another camera below and retry.',
+        );
+      } else {
+        setCameraError(raw || 'Camera permission denied or no camera detected.');
+      }
+    } finally {
+      setStartingCamera(false);
     }
   };
 
@@ -77,7 +151,7 @@ export function CheckInPhotoCapture({
       toastError('Camera is still initializing, please try again.');
       return;
     }
-    const maxDim = 640;
+    const maxDim = 560;
     let w = video.videoWidth;
     let h = video.videoHeight;
     if (w > maxDim || h > maxDim) {
@@ -95,32 +169,19 @@ export function CheckInPhotoCapture({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, w, h);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+    if (dataUrl.length > 150_000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+    }
     onChange(dataUrl);
     stopCamera();
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setBusy(true);
-    try {
-      const dataUrl = await compressPhoto(file, 640, 0.72);
-      onChange(dataUrl || null);
-      stopCamera();
-    } catch {
-      toastError('Could not read the selected image.');
-    } finally {
-      setBusy(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
   };
 
   return (
     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 text-left space-y-2.5">
       <div className="flex items-center justify-between">
         <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-          <Camera size={13} /> Check-in Photo {required ? <span className="text-rose-500">*</span> : '(optional)'}
+          <Camera size={13} /> Live Camera Photo {required ? <span className="text-rose-500">* (Required)</span> : '(optional)'}
         </p>
         {value && (
           <button
@@ -128,7 +189,7 @@ export function CheckInPhotoCapture({
             onClick={() => onChange(null)}
             className="text-[10px] font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1"
           >
-            <X size={11} /> Remove
+            <X size={11} /> Retake
           </button>
         )}
       </div>
@@ -141,14 +202,38 @@ export function CheckInPhotoCapture({
             className="w-16 h-16 rounded-lg object-cover border border-[var(--border)] shrink-0"
           />
           <div className="text-[11px] text-[var(--text-muted)] space-y-0.5 min-w-0">
-            <p className="font-semibold text-emerald-500">Photo ready for check-in</p>
+            <p className="font-semibold text-emerald-500">Live camera photo captured</p>
             {geotagText && <p className="truncate">{geotagText}</p>}
           </div>
         </div>
       ) : cameraOpen ? (
         <div className="space-y-2">
+          {cameras.length > 1 && (
+            <select
+              value={selectedDeviceId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedDeviceId(nextId);
+                void openCamera(nextId);
+              }}
+              className="w-full bg-[var(--surface)] text-xs text-[var(--text-primary)] px-2.5 py-1.5 rounded-lg border border-[var(--border)] focus:outline-none"
+            >
+              {cameras.map((cam, idx) => (
+                <option key={cam.deviceId} value={cam.deviceId}>
+                  {cam.label || `Camera ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="relative rounded-lg overflow-hidden bg-black border border-[var(--border)]">
-            <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-52 object-cover" />
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              onLoadedMetadata={() => void videoRef.current?.play().catch(() => {})}
+              className="w-full max-h-52 object-cover"
+            />
           </div>
           <div className="flex gap-2">
             <button
@@ -168,22 +253,28 @@ export function CheckInPhotoCapture({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-2">
+          {cameras.length > 1 && (
+            <select
+              value={selectedDeviceId}
+              onChange={(e) => setSelectedDeviceId(e.target.value)}
+              className="w-full bg-[var(--surface)] text-xs text-[var(--text-primary)] px-2.5 py-1.5 rounded-lg border border-[var(--border)] focus:outline-none"
+            >
+              <option value="">Auto-detect camera</option>
+              {cameras.map((cam, idx) => (
+                <option key={cam.deviceId} value={cam.deviceId}>
+                  {cam.label || `Camera ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
-            onClick={openCamera}
-            disabled={busy}
-            className="flex items-center justify-center gap-1.5 py-2 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-indigo-500/50 hover:text-indigo-500 transition-colors disabled:opacity-50"
+            disabled={startingCamera}
+            onClick={() => void openCamera(selectedDeviceId || undefined)}
+            className="w-full flex items-center justify-center gap-2 py-2.5 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-indigo-500/50 hover:text-indigo-500 transition-colors disabled:opacity-50"
           >
-            <Video size={14} /> Use Camera
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={busy}
-            className="flex items-center justify-center gap-1.5 py-2 border border-dashed border-[var(--border)] rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:border-indigo-500/50 hover:text-indigo-500 transition-colors disabled:opacity-50"
-          >
-            <Upload size={14} /> {busy ? 'Processing…' : 'Upload Image'}
+            <Video size={14} /> {startingCamera ? 'Starting camera…' : 'Open Camera to Capture Photo'}
           </button>
         </div>
       )}
@@ -191,14 +282,6 @@ export function CheckInPhotoCapture({
       {cameraError && (
         <p className="text-[11px] text-amber-500">{cameraError}</p>
       )}
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        onChange={handleFileChange}
-        className="hidden"
-      />
     </div>
   );
 }

@@ -429,6 +429,11 @@ function EmployeeGeofence() {
       setPhotoDataUrl(null);
       toastSuccess('Punched in from current location.');
       queryClient.invalidateQueries({ queryKey: ['attendance-today'] });
+      if (myEmpId) {
+        queryClient.invalidateQueries({ queryKey: ['attendance-today-status', myEmpId] });
+        queryClient.invalidateQueries({ queryKey: ['attendance', myEmpId] });
+        queryClient.invalidateQueries({ queryKey: ['attendance-history', myEmpId] });
+      }
     },
     onError: (err: any) => toastError(err.message || 'Punch-in failed'),
   });
@@ -470,6 +475,7 @@ function EmployeeGeofence() {
              <CheckInPhotoCapture
                value={photoDataUrl}
                onChange={setPhotoDataUrl}
+               required={true}
                geotagText={
                  gpsCoords
                    ? `GPS: ${gpsCoords.lat.toFixed(5)}, ${gpsCoords.lng.toFixed(5)}${gpsAccuracy != null ? ` (±${gpsAccuracy}m)` : ''}`
@@ -481,8 +487,9 @@ function EmployeeGeofence() {
              <button onClick={fetchGPS} disabled={gpsLoading} className="flex-1 py-3 border border-[var(--border)] bg-[var(--surface-alt)] rounded-xl text-sm font-bold hover:bg-[var(--surface-hover)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50">
                <Crosshair size={18} className={gpsLoading ? 'animate-spin' : ''} /> {gpsLoading ? 'Locating...' : 'Refresh Location'}
              </button>
-             <button onClick={() => punchInMutation.mutate()} disabled={!gpsCoords || punchInMutation.isPending}
-               className="flex-1 py-3 bg-emerald-500 text-white rounded-xl text-sm font-bold hover:bg-emerald-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-50">
+             <button onClick={() => punchInMutation.mutate()} disabled={!gpsCoords || !photoDataUrl || punchInMutation.isPending}
+               title={!photoDataUrl ? 'Capture a live camera photo first' : 'Punch In From Current Location'}
+               className="flex-1 py-3 bg-emerald-500 text-white rounded-xl text-sm font-bold hover:bg-emerald-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
                <MapPin size={18} /> {punchInMutation.isPending ? 'Punching in...' : 'Punch In From Current Location'}
              </button>
            </div>

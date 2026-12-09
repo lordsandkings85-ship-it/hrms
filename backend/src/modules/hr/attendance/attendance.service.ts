@@ -270,8 +270,8 @@ export class AttendanceService {
       policyMap.get('custom.requireGpsOnCheckIn') === 'true';
     const blockOutside = policyMap.get('custom.blockOutsideGeofence') === 'true';
     if (method !== 'manual') {
-      if (policyMap.get('custom.requireCheckInPhoto') === 'true' && !safePhotoUrl) {
-        throw new BadRequestException('Check-in photo is required by company attendance policy');
+      if (policyMap.get('custom.requireCheckInPhoto') !== 'false' && !safePhotoUrl) {
+        throw new BadRequestException('Check-in photo is required');
       }
       if ((geoRequired || (blockOutside && effLat != null && effLng != null)) && (lat == null || lng == null)) {
         throw new BadRequestException('GPS location is required for check-in');
@@ -754,7 +754,7 @@ export class AttendanceService {
       companyTimezone: tz,
       todayReport: (log as any)?.dailyWorkReport ?? null,
       requireDailyWorkReport: policyMap.get('custom.requireDailyWorkReport') === 'true',
-      requireCheckInPhoto: policyMap.get('custom.requireCheckInPhoto') === 'true',
+      requireCheckInPhoto: policyMap.get('custom.requireCheckInPhoto') !== 'false',
       requireGps:
         ['yes', 'true'].includes((policyMap.get('geo') ?? '').trim().toLowerCase()) ||
         policyMap.get('custom.requireGpsOnCheckIn') === 'true' ||

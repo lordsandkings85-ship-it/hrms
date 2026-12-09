@@ -20,7 +20,7 @@ const DEFAULTS = [
   { key: 'custom.coreHoursEnd', name: 'Core Hours End (HH:MM)', value: '' },
   { key: 'custom.overtimeThresholdMinutes', name: 'Overtime Threshold (min)', value: '480' },
   { key: 'custom.requireDailyWorkReport', name: 'Require Daily Work Report at Checkout', value: 'false' },
-  { key: 'custom.requireCheckInPhoto', name: 'Require Photo at Check-In', value: 'false' },
+  { key: 'custom.requireCheckInPhoto', name: 'Require Photo at Check-In', value: 'true' },
   { key: 'custom.blockOutsideGeofence', name: 'Block Check-In Outside Geofence', value: 'false' },
   { key: 'custom.incompleteShiftEnabled', name: 'Incomplete Shift Checking', value: 'true' },
   { key: 'custom.incompleteShiftThresholdPct', name: 'Incomplete Shift Threshold (%)', value: '100' },
