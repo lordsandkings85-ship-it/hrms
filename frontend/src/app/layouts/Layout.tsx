@@ -13,7 +13,7 @@ import {
   User, Calendar, Target, CheckSquare, RefreshCw, Info
 } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
-import { notificationApi, type Notification } from '../../api/client';
+import { notificationApi, employeesApi, type Notification } from '../../api/client';
 import { getNotificationTargetUrl } from '../../utils/notificationRouter';
 import { useTheme, type ThemeMode } from '../../components/ui/ThemeProvider';
 import CommandPalette from '../../components/ui/CommandPalette';
@@ -91,6 +91,11 @@ const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
           { to: '/attendance/work-reports', label: 'Daily Work Reports' },         
           { to: '/attendance/summary', label: 'Monthly Attendance Report' },
         ],
+      },
+      {
+        to: '/attendance/work-reports',
+        label: 'Daily Work Reports',
+        icon: FileText,
       },
       {
         to: '/leave',
@@ -402,6 +407,11 @@ const EMPLOYEE_NAV_GROUPS: { group: string; items: NavItem[] }[] = [
         ],
       },
       {
+        to: '/attendance/work-reports',
+        label: 'Daily Work Reports',
+        icon: FileText,
+      },
+      {
         to: '/helpdesk',
         label: 'Helpdesk',
         icon: Headphones,
@@ -481,8 +491,14 @@ const HR_NAV_GROUPS: { group: string; items: NavItem[] }[] = [
           { to: '/attendance/regularization', label: 'Regularization Approval' },
           { to: '/attendance/permission-approval', label: 'Permission Approval' },
           { to: '/attendance/geo', label: 'Geo Attendance Approval' },
+          { to: '/attendance/work-reports', label: 'Daily Work Reports' },
           { to: '/reports/attendance', label: 'Team Daily Attendance Report' },
         ],
+      },
+      {
+        to: '/attendance/work-reports',
+        label: 'Daily Work Reports',
+        icon: FileText,
       },
       {
         to: '/performance',
@@ -660,6 +676,31 @@ function NestedSubItem({
   );
 }
 
+function isRouteMatchForItem(item: NavItem, pathname: string): boolean {
+  if (item.to === '/attendance' && pathname.startsWith('/attendance/work-reports')) {
+    return false;
+  }
+  if (item.to && pathname.startsWith(item.to)) return true;
+  return !!item.children?.some((child) => {
+    if (!child.to) return child.children?.some((c) => pathname === c.to) ?? false;
+    const [childPath] = child.to.split('?');
+    return pathname === childPath;
+  });
+}
+
+function isChildLinkActive(to: string | undefined, location: { pathname: string; search: string }): boolean {
+  if (!to) return false;
+  const [path, query] = to.split('?');
+  if (location.pathname !== path) return false;
+  if (query) {
+    return location.search === `?${query}`;
+  }
+  if (path === '/attendance/work-reports') {
+    return !new URLSearchParams(location.search).get('employeeId');
+  }
+  return true;
+}
+
 function NavItemRow({
   item,
   collapsed,
@@ -684,7 +725,7 @@ function NavItemRow({
   const Icon = item.icon as React.ElementType;
 
   if (item.children && item.children.length > 0) {
-    const isParentActive = item.to ? location.pathname.startsWith(item.to) : item.children.some(child => child.to && location.pathname.startsWith(child.to));
+    const isParentActive = isRouteMatchForItem(item, location.pathname);
 
     return (
       <div className="space-y-0.5">
@@ -713,7 +754,7 @@ function NavItemRow({
         </button>
 
         {!collapsed && isOpen && (
-          <div className="pl-4 pr-1 space-y-0.5 border-l border-slate-700/50 ml-4.5 my-1">
+          <div className={`pl-4 pr-1 space-y-0.5 border-l border-slate-700/50 ml-4.5 my-1 ${item.children.length > 12 ? 'max-h-72 overflow-y-auto' : ''}`}>
             {item.children.map(child => {
               if (child.children && child.children.length > 0) {
                 return (
@@ -726,16 +767,17 @@ function NavItemRow({
                   />
                 );
               }
-              const childActive = location.pathname === child.to;
+              const childActive = isChildLinkActive(child.to, location);
               return (
                 <NavLink
                   key={child.label + child.to}
                   to={child.to!}
-                  className={`block px-2.5 py-1.5 text-[12px] rounded-md transition-all duration-150 ${
+                  className={`block px-2.5 py-1.5 text-[12px] rounded-md transition-all duration-150 truncate ${
                     childActive
                       ? 'text-indigo-400 font-semibold bg-indigo-500/10'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/50'
                   }`}
+                  title={child.label}
                 >
                   {child.label}
                 </NavLink>
@@ -835,6 +877,51 @@ export default function Layout() {
   });
   const unreadCount = typeof unreadData === 'number' ? unreadData : (unreadData?.count ?? 0);
 
+  const roleNameLower = user?.role?.name?.toLowerCase() || '';
+  const isGlobalAdmin = !!user?.isSuperAdmin;
+  const isSystemAdmin = isGlobalAdmin || !!user?.role?.isSystem;
+  const isHr = isSystemAdmin || roleNameLower.includes('admin') || roleNameLower.includes('hr') || roleNameLower.includes('human resource') || roleNameLower.includes('manager');
+
+  const { data: sidebarEmployeesData } = useQuery({
+    queryKey: ['sidebar-employees-work-reports', activeCompanyId],
+    queryFn: () => employeesApi.list({ pageSize: 200 }),
+    enabled: !!userId && (isSystemAdmin || isHr),
+    staleTime: 60_000,
+  });
+
+  const workReportEmployeeChildren: NavChild[] = (() => {
+    if (!isSystemAdmin && !isHr) return [];
+    const raw = Array.isArray(sidebarEmployeesData?.items) ? sidebarEmployeesData.items : [];
+    const active = raw.filter((e) => !e.status || e.status === 'ACTIVE');
+    const list = (active.length ? active : raw)
+      .slice()
+      .sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
+    return [
+      { to: '/attendance/work-reports', label: 'All Employees' },
+      ...list.map((e) => ({
+        to: `/attendance/work-reports?employeeId=${e.id}`,
+        label: `${e.firstName} ${e.lastName} (${e.employeeCode})`,
+      })),
+    ];
+  })();
+
+  const baseNavGroups = (isGlobalAdmin || isSystemAdmin)
+    ? NAV_GROUPS
+    : isHr
+      ? HR_NAV_GROUPS
+      : EMPLOYEE_NAV_GROUPS;
+
+  const activeNavGroups = (isSystemAdmin || isHr)
+    ? baseNavGroups.map((g) => ({
+        ...g,
+        items: g.items.map((item) =>
+          item.to === '/attendance/work-reports'
+            ? { ...item, children: workReportEmployeeChildren }
+            : item
+        ),
+      }))
+    : baseNavGroups;
+
   const invalidateNotificationQueries = () => {
     queryClient.invalidateQueries({ queryKey: ['notifications', 'mine', userId] });
     queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count', userId] });
@@ -868,16 +955,7 @@ export default function Layout() {
   const handleGo = () => {
     const term = searchTerm.trim().toLowerCase();
     if (!term) return;
-    const roleNameLower = user?.role?.name?.toLowerCase() || '';
-    const isGlobalAdmin = !!user?.isSuperAdmin;
-    const isSystemAdmin = isGlobalAdmin || !!user?.role?.isSystem;
-    const isHr = isSystemAdmin || roleNameLower.includes('admin') || roleNameLower.includes('hr') || roleNameLower.includes('human resource') || roleNameLower.includes('manager');
-    const groups = (isGlobalAdmin || isSystemAdmin)
-      ? NAV_GROUPS
-      : isHr
-        ? HR_NAV_GROUPS
-        : EMPLOYEE_NAV_GROUPS;
-    for (const { items } of groups) {
+    for (const { items } of activeNavGroups) {
       for (const item of items) {
         if (item.globalAdminOnly && !isGlobalAdmin) continue;
         if (item.systemAdminOnly && !isSystemAdmin) continue;
@@ -912,20 +990,23 @@ export default function Layout() {
   };
 
   const [openTopItem, setOpenTopItem] = useState<string | null>(() => {
-    for (const group of NAV_GROUPS) {
+    if (location.pathname.startsWith('/attendance/work-reports')) {
+      return 'Daily Work Reports';
+    }
+    for (const group of baseNavGroups) {
       for (const item of group.items) {
         if (!item.children) continue;
-        const matchesDirect = item.to && location.pathname.startsWith(item.to);
-        const matchesChild = item.children.some(child => {
-          if (child.to && location.pathname === child.to) return true;
-          if (child.children) return child.children.some(c => location.pathname === c.to);
-          return false;
-        });
-        if (matchesDirect || matchesChild) return item.label;
+        if (isRouteMatchForItem(item, location.pathname)) return item.label;
       }
     }
     return null;
   });
+
+  useEffect(() => {
+    if (location.pathname.startsWith('/attendance/work-reports')) {
+      setOpenTopItem('Daily Work Reports');
+    }
+  }, [location.pathname]);
 
   const fullName = user?.employee
     ? `${user.employee.firstName} ${user.employee.lastName}`
@@ -1030,18 +1111,7 @@ export default function Layout() {
 
         {/* Nav */}
         <nav className="flex-1 overflow-y-auto py-2">
-          {(() => {
-            const roleNameLower = user?.role?.name?.toLowerCase() || '';
-            const isGlobalAdmin = !!user?.isSuperAdmin;
-            const isSystemAdmin = isGlobalAdmin || !!user?.role?.isSystem;
-            const isHr = isSystemAdmin || roleNameLower.includes('admin') || roleNameLower.includes('hr') || roleNameLower.includes('human resource') || roleNameLower.includes('manager');
-            const activeNavGroups = (isGlobalAdmin || isSystemAdmin)
-              ? NAV_GROUPS
-              : isHr
-                ? HR_NAV_GROUPS
-                : EMPLOYEE_NAV_GROUPS;
-
-            return activeNavGroups.map(({ group, items }) => {
+          {activeNavGroups.map(({ group, items }) => {
               const visible = items.filter(item => {
                 if (isGlobalAdmin || isSystemAdmin) return true;
                 if (item.globalAdminOnly) return isGlobalAdmin;
@@ -1076,8 +1146,7 @@ export default function Layout() {
                 </div>
               </div>
             );
-          });
-        })()}
+          })}
         </nav>
 
         {/* User footer */}

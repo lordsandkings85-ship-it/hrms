@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Search, Send, Calendar } from 'lucide-react';
+import { FileText, Search, Send, Calendar, Users } from 'lucide-react';
 import { attendanceApiExt, employeesApi, organizationApi } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { useToast } from '../../../components/ui/ToastProvider';
@@ -43,10 +44,19 @@ function CheckoutBadge({ type }: { type?: string | null }) {
 }
 
 function AdminWorkReports() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const employeeId = searchParams.get('employeeId') || '';
+  const setEmployeeId = (id: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set('employeeId', id);
+    else next.delete('employeeId');
+    setSearchParams(next);
+  };
+
   const [search, setSearch] = useState('');
+  const [empMenuSearch, setEmpMenuSearch] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [employeeId, setEmployeeId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [checkoutType, setCheckoutType] = useState('');
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
@@ -59,7 +69,35 @@ function AdminWorkReports() {
     queryKey: ['departments-work-reports-filter'],
     queryFn: () => organizationApi.listDepartments(),
   });
-  const employees = Array.isArray(employeesData?.items) ? employeesData.items : [];
+  const employees = useMemo(() => {
+    const raw = Array.isArray(employeesData?.items) ? employeesData.items : [];
+    const active = raw.filter((e: any) => !e.status || e.status === 'ACTIVE');
+    const base = active.length ? active : raw;
+    return base.slice().sort((a: any, b: any) =>
+      `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`)
+    );
+  }, [employeesData]);
+
+  const sidebarEmployees = useMemo(() => {
+    const term = empMenuSearch.trim().toLowerCase();
+    return employees.filter((e: any) => {
+      if (departmentId && e.departmentId !== departmentId && e.department?.id !== departmentId) {
+        return false;
+      }
+      if (!term) return true;
+      const fullName = `${e.firstName} ${e.lastName}`.toLowerCase();
+      return (
+        fullName.includes(term) ||
+        (e.employeeCode || '').toLowerCase().includes(term) ||
+        (e.department?.name || '').toLowerCase().includes(term)
+      );
+    });
+  }, [employees, departmentId, empMenuSearch]);
+
+  const selectedEmployee = useMemo(
+    () => employees.find((e: any) => e.id === employeeId) || null,
+    [employees, employeeId]
+  );
 
   const { data: reports, isLoading } = useQuery({
     queryKey: ['daily-work-reports-admin', search, from, to, employeeId, departmentId, checkoutType],
@@ -160,12 +198,109 @@ function AdminWorkReports() {
         </div>
       </div>
 
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm min-h-[300px]">
-        {isLoading ? (
-          <div className="py-12 flex justify-center"><Spinner /></div>
-        ) : (
-          <DataTable columns={columns} data={Array.isArray(reports) ? reports : []} loading={false} keyField="id" />
-        )}
+      <div className="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-6 items-start">
+        <aside className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 shadow-sm space-y-3 lg:sticky lg:top-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              <Users size={14} className="text-indigo-500" />
+              <span>Employees ({sidebarEmployees.length})</span>
+            </div>
+            {employeeId && (
+              <button
+                type="button"
+                onClick={() => setEmployeeId('')}
+                className="text-[11px] font-semibold text-indigo-500 hover:text-indigo-400"
+              >
+                Show All
+              </button>
+            )}
+          </div>
+
+          <div className="relative">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              placeholder="Filter employees…"
+              value={empMenuSearch}
+              onChange={(e) => setEmpMenuSearch(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 bg-[var(--surface-alt)] border border-[var(--border)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:border-indigo-500/50"
+            />
+          </div>
+
+          <div className="space-y-1 max-h-[540px] overflow-y-auto pr-1">
+            <button
+              type="button"
+              onClick={() => setEmployeeId('')}
+              className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between ${
+                !employeeId
+                  ? 'bg-indigo-600/15 text-indigo-500 border border-indigo-500/30'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--surface-alt)] border border-transparent'
+              }`}
+            >
+              <span>All Employees</span>
+              <span className="text-[10px] font-mono opacity-75">{employees.length}</span>
+            </button>
+
+            {sidebarEmployees.map((emp: any) => {
+              const active = employeeId === emp.id;
+              return (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => setEmployeeId(emp.id)}
+                  className={`w-full text-left px-2.5 py-2 rounded-xl transition-colors flex items-center gap-2.5 ${
+                    active
+                      ? 'bg-indigo-600/15 text-indigo-500 border border-indigo-500/30'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--surface-alt)] border border-transparent'
+                  }`}
+                >
+                  <div className={`w-7 h-7 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 border ${
+                    active
+                      ? 'bg-indigo-500/20 text-indigo-500 border-indigo-500/30'
+                      : 'bg-[var(--surface-alt)] text-[var(--text-muted)] border-[var(--border)]'
+                  }`}>
+                    {emp.firstName?.[0] || 'E'}{emp.lastName?.[0] || ''}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate">{emp.firstName} {emp.lastName}</div>
+                    <div className="text-[10px] text-[var(--text-muted)] truncate font-mono">
+                      {emp.employeeCode}{emp.department?.name ? ` · ${emp.department.name}` : ''}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+
+            {sidebarEmployees.length === 0 && (
+              <div className="py-6 text-center text-xs text-[var(--text-muted)]">No matching employees</div>
+            )}
+          </div>
+        </aside>
+
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm min-h-[300px] space-y-4">
+          {selectedEmployee && (
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-xs">
+              <div className="font-semibold text-[var(--text-primary)]">
+                Showing reports for{' '}
+                <span className="text-indigo-500 font-bold">
+                  {selectedEmployee.firstName} {selectedEmployee.lastName} ({selectedEmployee.employeeCode})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmployeeId('')}
+                className="text-xs font-semibold text-indigo-500 hover:underline shrink-0"
+              >
+                Clear filter
+              </button>
+            </div>
+          )}
+          {isLoading ? (
+            <div className="py-12 flex justify-center"><Spinner /></div>
+          ) : (
+            <DataTable columns={columns} data={Array.isArray(reports) ? reports : []} loading={false} keyField="id" />
+          )}
+        </div>
       </div>
 
       <Modal open={!!selectedReport} onClose={() => setSelectedReport(null)} title="Employee Daily Work Report">
