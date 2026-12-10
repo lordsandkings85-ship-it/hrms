@@ -168,6 +168,8 @@ export function CheckInPhotoCapture({
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
     ctx.drawImage(video, 0, 0, w, h);
     let dataUrl = canvas.toDataURL('image/jpeg', 0.7);
     if (dataUrl.length > 150_000) {
@@ -232,7 +234,7 @@ export function CheckInPhotoCapture({
               playsInline
               muted
               onLoadedMetadata={() => void videoRef.current?.play().catch(() => {})}
-              className="w-full max-h-52 object-cover"
+              className="w-full max-h-52 object-cover -scale-x-100"
             />
           </div>
           <div className="flex gap-2">
