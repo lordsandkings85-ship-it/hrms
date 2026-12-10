@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { lazy, Suspense, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import Layout from './app/layouts/Layout';
 import { useAuthStore } from './store/useAuthStore';
 import { authApi } from './api/client';
@@ -8,128 +9,128 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { isAdminRole, isSuperAdminRole } from './navigation/permissions';
 
 // ── Lazy route imports (code splitting per page) ─────────────────
-const LoginPage           = lazy(() => import('./pages/auth/LoginPage'));
-const UnsupportedDevicePage = lazy(() => import('./pages/security/UnsupportedDevicePage'));
-const DashboardPage       = lazy(() => import('./pages/employee/DashboardPage'));
-const MyProfilePage       = lazy(() => import('./pages/employee/profile/MyProfilePage'));
+const LoginPage           = lazyWithRetry(() => import('./pages/auth/LoginPage'));
+const UnsupportedDevicePage = lazyWithRetry(() => import('./pages/security/UnsupportedDevicePage'));
+const DashboardPage       = lazyWithRetry(() => import('./pages/employee/DashboardPage'));
+const MyProfilePage       = lazyWithRetry(() => import('./pages/employee/profile/MyProfilePage'));
 
-const DocumentsPage       = lazy(() => import('./pages/employee/documents/MyDocumentsPage'));
-const TimesheetsPage      = lazy(() => import('./pages/employee/attendance/TimesheetsPage'));
-const AnnouncementsPage   = lazy(() => import('./pages/common/AnnouncementsPage'));
-const TrainingPage        = lazy(() => import('./pages/employee/performance/TrainingPage'));
+const DocumentsPage       = lazyWithRetry(() => import('./pages/employee/documents/MyDocumentsPage'));
+const TimesheetsPage      = lazyWithRetry(() => import('./pages/employee/attendance/TimesheetsPage'));
+const AnnouncementsPage   = lazyWithRetry(() => import('./pages/common/AnnouncementsPage'));
+const TrainingPage        = lazyWithRetry(() => import('./pages/employee/performance/TrainingPage'));
 
-const NotificationsPage   = lazy(() => import('./pages/employee/notifications/NotificationsPage'));
+const NotificationsPage   = lazyWithRetry(() => import('./pages/employee/notifications/NotificationsPage'));
 
 // ── Tax Pages ─────────────────────────────────────────────────────
-const TaxMasterPage          = lazy(() => import('./pages/hr/tax/TaxMasterPage'));
-const TaxDeclarationsPage    = lazy(() => import('./pages/hr/tax/TaxDeclarationsPage'));
-const TaxDeclarationsApprovalPage = lazy(() => import('./pages/hr/tax/TaxDeclarationsApprovalPage'));
-const TaxCalculatorPage      = lazy(() => import('./pages/hr/tax/TaxCalculatorPage'));
+const TaxMasterPage          = lazyWithRetry(() => import('./pages/hr/tax/TaxMasterPage'));
+const TaxDeclarationsPage    = lazyWithRetry(() => import('./pages/hr/tax/TaxDeclarationsPage'));
+const TaxDeclarationsApprovalPage = lazyWithRetry(() => import('./pages/hr/tax/TaxDeclarationsApprovalPage'));
+const TaxCalculatorPage      = lazyWithRetry(() => import('./pages/hr/tax/TaxCalculatorPage'));
 
 // ── Attendance Pages ──────────────────────────────────────────────
-const DailyAttendancePage    = lazy(() => import('./pages/employee/attendance/DailyAttendancePage'));
-const ManualPunchPage        = lazy(() => import('./pages/employee/attendance/ManualPunchPage'));
-const CustomAttendancePage   = lazy(() => import('./pages/employee/attendance/CustomAttendancePage'));
-const OvertimePage           = lazy(() => import('./pages/employee/attendance/OvertimePage'));
-const GeofencePage           = lazy(() => import('./pages/employee/attendance/GeofencePage'));
-const DailyReportPage        = lazy(() => import('./pages/employee/attendance/DailyReportPage'));
-const DailyWorkReportsPage   = lazy(() => import('./pages/employee/attendance/DailyWorkReportsPage'));
-const SummaryPage            = lazy(() => import('./pages/employee/attendance/SummaryPage'));
-const EmployeeCorrectionPage = lazy(() => import('./pages/employee/attendance/EmployeeCorrectionPage'));
-const MyAttendancePage       = lazy(() => import('./pages/employee/attendance/MyAttendancePage'));
-const PermissionRequestPage  = lazy(() => import('./pages/employee/attendance/PermissionRequestPage'));
-const MyViewAttendancePage   = lazy(() => import('./pages/employee/attendance/MyViewAttendancePage'));
+const DailyAttendancePage    = lazyWithRetry(() => import('./pages/employee/attendance/DailyAttendancePage'));
+const ManualPunchPage        = lazyWithRetry(() => import('./pages/employee/attendance/ManualPunchPage'));
+const CustomAttendancePage   = lazyWithRetry(() => import('./pages/employee/attendance/CustomAttendancePage'));
+const OvertimePage           = lazyWithRetry(() => import('./pages/employee/attendance/OvertimePage'));
+const GeofencePage           = lazyWithRetry(() => import('./pages/employee/attendance/GeofencePage'));
+const DailyReportPage        = lazyWithRetry(() => import('./pages/employee/attendance/DailyReportPage'));
+const DailyWorkReportsPage   = lazyWithRetry(() => import('./pages/employee/attendance/DailyWorkReportsPage'));
+const SummaryPage            = lazyWithRetry(() => import('./pages/employee/attendance/SummaryPage'));
+const EmployeeCorrectionPage = lazyWithRetry(() => import('./pages/employee/attendance/EmployeeCorrectionPage'));
+const MyAttendancePage       = lazyWithRetry(() => import('./pages/employee/attendance/MyAttendancePage'));
+const PermissionRequestPage  = lazyWithRetry(() => import('./pages/employee/attendance/PermissionRequestPage'));
+const MyViewAttendancePage   = lazyWithRetry(() => import('./pages/employee/attendance/MyViewAttendancePage'));
 
 // ── Employee Lifecycle Pages ──────────────────────────────────────
-const EmployeePromotionPage  = lazy(() => import('./pages/hr/employees/EmployeePromotionPage'));
-const EmployeeResignationPage= lazy(() => import('./pages/hr/employees/EmployeeResignationPage'));
-const EmployeeOffboardingPage= lazy(() => import('./pages/hr/employees/EmployeeOffboardingPage'));
+const EmployeePromotionPage  = lazyWithRetry(() => import('./pages/hr/employees/EmployeePromotionPage'));
+const EmployeeResignationPage= lazyWithRetry(() => import('./pages/hr/employees/EmployeeResignationPage'));
+const EmployeeOffboardingPage= lazyWithRetry(() => import('./pages/hr/employees/EmployeeOffboardingPage'));
 
 // ── Admin Pages ───────────────────────────────────────────────────
-const EmployeesPage       = lazy(() => import('./pages/admin/employees/EmployeesPage'));
-const EmployeeDetailPage  = lazy(() => import('./pages/admin/employees/EmployeeDetailPage'));
-const EmployeeAssetsPage    = lazy(() => import('./pages/admin/employees/EmployeeAssetsPage'));
-const EmployeeLoansPage     = lazy(() => import('./pages/admin/employees/EmployeeLoansPage'));
-const EmployeePayslipPage   = lazy(() => import('./pages/admin/employees/EmployeePayslipPage'));
-const EmployeeSalaryPage    = lazy(() => import('./pages/admin/employees/EmployeeSalaryPage'));
-const EmployeeSalaryStructurePage = lazy(() => import('./pages/admin/employees/EmployeeSalaryStructurePage'));
-const EmployeeTransferPage  = lazy(() => import('./pages/admin/employees/EmployeeTransferPage'));
-const FinalSettlementPage   = lazy(() => import('./pages/admin/employees/FinalSettlementPage'));
-const BulkCompliancePage    = lazy(() => import('./pages/admin/employees/BulkCompliancePage'));
-const ImportManagersPage    = lazy(() => import('./pages/admin/employees/ImportManagersPage'));
-const ResignationAdminPage  = lazy(() => import('./pages/admin/employees/ResignationPage'));
-const SendCredentialsPage   = lazy(() => import('./pages/admin/employees/SendCredentialsPage'));
-const ShiftAssignPage       = lazy(() => import('./pages/admin/employees/ShiftAssignPage'));
-const OrganizationPage    = lazy(() => import('./pages/admin/company/OrganizationPage'));
-const ReportsPage         = lazy(() => import('./pages/admin/reports/ReportsPage'));
-const SettingsPage        = lazy(() => import('./pages/admin/settings/SettingsPage'));
-const BillingPage         = lazy(() => import('./pages/admin/billing/BillingPage'));
-const IntegrationsPage    = lazy(() => import('./pages/admin/integrations/IntegrationsPage'));
-const SuperAdminPage      = lazy(() => import('./pages/admin/settings/SuperAdminPage'));
-const SecurityManagementPage = lazy(() => import('./pages/admin/security/SecurityManagementPage'));
+const EmployeesPage       = lazyWithRetry(() => import('./pages/admin/employees/EmployeesPage'));
+const EmployeeDetailPage  = lazyWithRetry(() => import('./pages/admin/employees/EmployeeDetailPage'));
+const EmployeeAssetsPage    = lazyWithRetry(() => import('./pages/admin/employees/EmployeeAssetsPage'));
+const EmployeeLoansPage     = lazyWithRetry(() => import('./pages/admin/employees/EmployeeLoansPage'));
+const EmployeePayslipPage   = lazyWithRetry(() => import('./pages/admin/employees/EmployeePayslipPage'));
+const EmployeeSalaryPage    = lazyWithRetry(() => import('./pages/admin/employees/EmployeeSalaryPage'));
+const EmployeeSalaryStructurePage = lazyWithRetry(() => import('./pages/admin/employees/EmployeeSalaryStructurePage'));
+const EmployeeTransferPage  = lazyWithRetry(() => import('./pages/admin/employees/EmployeeTransferPage'));
+const FinalSettlementPage   = lazyWithRetry(() => import('./pages/admin/employees/FinalSettlementPage'));
+const BulkCompliancePage    = lazyWithRetry(() => import('./pages/admin/employees/BulkCompliancePage'));
+const ImportManagersPage    = lazyWithRetry(() => import('./pages/admin/employees/ImportManagersPage'));
+const ResignationAdminPage  = lazyWithRetry(() => import('./pages/admin/employees/ResignationPage'));
+const SendCredentialsPage   = lazyWithRetry(() => import('./pages/admin/employees/SendCredentialsPage'));
+const ShiftAssignPage       = lazyWithRetry(() => import('./pages/admin/employees/ShiftAssignPage'));
+const OrganizationPage    = lazyWithRetry(() => import('./pages/admin/company/OrganizationPage'));
+const ReportsPage         = lazyWithRetry(() => import('./pages/admin/reports/ReportsPage'));
+const SettingsPage        = lazyWithRetry(() => import('./pages/admin/settings/SettingsPage'));
+const BillingPage         = lazyWithRetry(() => import('./pages/admin/billing/BillingPage'));
+const IntegrationsPage    = lazyWithRetry(() => import('./pages/admin/integrations/IntegrationsPage'));
+const SuperAdminPage      = lazyWithRetry(() => import('./pages/admin/settings/SuperAdminPage'));
+const SecurityManagementPage = lazyWithRetry(() => import('./pages/admin/security/SecurityManagementPage'));
 
 // ── Employee Salary / Leave / Claims ─────────────────────────────
-const FnfPage                    = lazy(() => import('./pages/employee/salary/FnfPage'));
-const Form16Page                 = lazy(() => import('./pages/employee/salary/Form16Page'));
-const InvestmentDeclarationPage  = lazy(() => import('./pages/employee/salary/InvestmentDeclarationPage'));
-const ITStatementPage            = lazy(() => import('./pages/employee/salary/ITStatementPage'));
+const FnfPage                    = lazyWithRetry(() => import('./pages/employee/salary/FnfPage'));
+const Form16Page                 = lazyWithRetry(() => import('./pages/employee/salary/Form16Page'));
+const InvestmentDeclarationPage  = lazyWithRetry(() => import('./pages/employee/salary/InvestmentDeclarationPage'));
+const ITStatementPage            = lazyWithRetry(() => import('./pages/employee/salary/ITStatementPage'));
 
 // ── Claims / Assets ───────────────────────────────────────────────
-const LoansAdvancesPage          = lazy(() => import('./pages/employee/claims/LoansAdvancesPage'));
+const LoansAdvancesPage          = lazyWithRetry(() => import('./pages/employee/claims/LoansAdvancesPage'));
 
 // ── Employee Self-Service ──────────────────────────────────────────
-const MySeparationPage           = lazy(() => import('./pages/employee/profile/MySeparationPage'));
-const MyHelpdeskPage             = lazy(() => import('./pages/employee/helpdesk/MyHelpdeskPage'));
-const FeedbackPage               = lazy(() => import('./pages/employee/helpdesk/FeedbackPage'));
-const ProjectsPage               = lazy(() => import('./pages/employee/performance/ProjectsPage'));
-const EmployeeDirectoryPage      = lazy(() => import('./pages/employee/profile/EmployeeDirectoryPage'));
-const MyAnnouncementsPage        = lazy(() => import('./pages/employee/announcements/MyAnnouncementsPage'));
-const MyDocumentsPage            = lazy(() => import('./pages/employee/documents/MyDocumentsPage'));
+const MySeparationPage           = lazyWithRetry(() => import('./pages/employee/profile/MySeparationPage'));
+const MyHelpdeskPage             = lazyWithRetry(() => import('./pages/employee/helpdesk/MyHelpdeskPage'));
+const FeedbackPage               = lazyWithRetry(() => import('./pages/employee/helpdesk/FeedbackPage'));
+const ProjectsPage               = lazyWithRetry(() => import('./pages/employee/performance/ProjectsPage'));
+const EmployeeDirectoryPage      = lazyWithRetry(() => import('./pages/employee/profile/EmployeeDirectoryPage'));
+const MyAnnouncementsPage        = lazyWithRetry(() => import('./pages/employee/announcements/MyAnnouncementsPage'));
+const MyDocumentsPage            = lazyWithRetry(() => import('./pages/employee/documents/MyDocumentsPage'));
 
 // ── HR ────────────────────────────────────────────────────────────
-const CompliancePage             = lazy(() => import('./pages/hr/compliance/CompliancePage'));
-const HrProjectsPage             = lazy(() => import('./pages/hr/tasks/ProjectsPage'));
+const CompliancePage             = lazyWithRetry(() => import('./pages/hr/compliance/CompliancePage'));
+const HrProjectsPage             = lazyWithRetry(() => import('./pages/hr/tasks/ProjectsPage'));
 
 // ── HR Approval Pages ─────────────────────────────────────────────
-const LeaveApprovalPage           = lazy(() => import('./pages/hr/approvals/LeaveApprovalPage'));
-const CancelLeaveApprovalPage     = lazy(() => import('./pages/hr/approvals/CancelLeaveApprovalPage'));
-const ColCoffApprovalPage         = lazy(() => import('./pages/hr/approvals/ColCoffApprovalPage'));
-const TravelClaimApprovalPage     = lazy(() => import('./pages/hr/approvals/TravelClaimApprovalPage'));
-const AdvanceClaimApprovalPage    = lazy(() => import('./pages/hr/approvals/AdvanceClaimApprovalPage'));
-const LoanAdvanceApprovalPage     = lazy(() => import('./pages/hr/approvals/LoanAdvanceApprovalPage'));
-const ShiftChangeApprovalPage     = lazy(() => import('./pages/hr/approvals/ShiftChangeApprovalPage'));
-const OptionalHolidayApprovalPage = lazy(() => import('./pages/hr/approvals/OptionalHolidayApprovalPage'));
-const OvertimeApprovalPage        = lazy(() => import('./pages/hr/approvals/OvertimeApprovalPage'));
+const LeaveApprovalPage           = lazyWithRetry(() => import('./pages/hr/approvals/LeaveApprovalPage'));
+const CancelLeaveApprovalPage     = lazyWithRetry(() => import('./pages/hr/approvals/CancelLeaveApprovalPage'));
+const ColCoffApprovalPage         = lazyWithRetry(() => import('./pages/hr/approvals/ColCoffApprovalPage'));
+const TravelClaimApprovalPage     = lazyWithRetry(() => import('./pages/hr/approvals/TravelClaimApprovalPage'));
+const AdvanceClaimApprovalPage    = lazyWithRetry(() => import('./pages/hr/approvals/AdvanceClaimApprovalPage'));
+const LoanAdvanceApprovalPage     = lazyWithRetry(() => import('./pages/hr/approvals/LoanAdvanceApprovalPage'));
+const ShiftChangeApprovalPage     = lazyWithRetry(() => import('./pages/hr/approvals/ShiftChangeApprovalPage'));
+const OptionalHolidayApprovalPage = lazyWithRetry(() => import('./pages/hr/approvals/OptionalHolidayApprovalPage'));
+const OvertimeApprovalPage        = lazyWithRetry(() => import('./pages/hr/approvals/OvertimeApprovalPage'));
 
 // ── HR Attendance Pages ───────────────────────────────────────────
-const CorrectionRequestApprovalPage = lazy(() => import('./pages/hr/attendance/CorrectionRequestApprovalPage'));
-const MarkAttendanceApprovalPage    = lazy(() => import('./pages/hr/attendance/MarkAttendanceApprovalPage'));
-const RegularizationApprovalPage    = lazy(() => import('./pages/hr/attendance/RegularizationApprovalPage'));
-const PermissionApprovalPage        = lazy(() => import('./pages/hr/attendance/PermissionApprovalPage'));
-const GeoAttendanceApprovalPage     = lazy(() => import('./pages/hr/attendance/GeoAttendanceApprovalPage'));
-const TeamDailyAttendanceReportPage = lazy(() => import('./pages/hr/attendance/TeamDailyAttendanceReportPage'));
+const CorrectionRequestApprovalPage = lazyWithRetry(() => import('./pages/hr/attendance/CorrectionRequestApprovalPage'));
+const MarkAttendanceApprovalPage    = lazyWithRetry(() => import('./pages/hr/attendance/MarkAttendanceApprovalPage'));
+const RegularizationApprovalPage    = lazyWithRetry(() => import('./pages/hr/attendance/RegularizationApprovalPage'));
+const PermissionApprovalPage        = lazyWithRetry(() => import('./pages/hr/attendance/PermissionApprovalPage'));
+const GeoAttendanceApprovalPage     = lazyWithRetry(() => import('./pages/hr/attendance/GeoAttendanceApprovalPage'));
+const TeamDailyAttendanceReportPage = lazyWithRetry(() => import('./pages/hr/attendance/TeamDailyAttendanceReportPage'));
 
 // ── HR Performance Pages ──────────────────────────────────────────
 
 // ── HR Recruitment Pages ──────────────────────────────────────────
 
 // ── Helpdesk ──────────────────────────────────────────────────────
-const HelpdeskPage = lazy(() => import('./pages/common/HelpdeskPage'));
+const HelpdeskPage = lazyWithRetry(() => import('./pages/common/HelpdeskPage'));
 
 // ── Role Routers ───────────────────────────────────────────────────
-const PayrollRouter = lazy(() => import('./routes/PayrollRouter'));
-const LeaveRouter = lazy(() => import('./routes/LeaveRouter'));
-const RecruitmentRouter = lazy(() => import('./routes/RecruitmentRouter'));
-const PerformanceRouter = lazy(() => import('./routes/PerformanceRouter'));
-const SharedRouter = lazy(() => import('./routes/SharedRouter'));
-const TaxSetupPage = lazy(() => import('./pages/admin/tax/TaxSetupPage'));
-const AttendancePolicyPage = lazy(() => import('./pages/admin/settings/AttendancePolicyPage'));
-const SettingsSetupPage = lazy(() => import('./pages/admin/settings/SettingsSetupPage'));
-const OrgMastersPage = lazy(() => import('./pages/admin/company/OrgMastersPage'));
-const ComplianceSetupPage = lazy(() => import('./pages/admin/compliance/ComplianceSetupPage'));
-const MorePage              = lazy(() => import('./pages/common/MorePage'));
-const AboutUpdatesPage      = lazy(() => import('./pages/common/AboutUpdatesPage'));
-const NotFoundPage = lazy(() => import('./pages/common/NotFoundPage'));
+const PayrollRouter = lazyWithRetry(() => import('./routes/PayrollRouter'));
+const LeaveRouter = lazyWithRetry(() => import('./routes/LeaveRouter'));
+const RecruitmentRouter = lazyWithRetry(() => import('./routes/RecruitmentRouter'));
+const PerformanceRouter = lazyWithRetry(() => import('./routes/PerformanceRouter'));
+const SharedRouter = lazyWithRetry(() => import('./routes/SharedRouter'));
+const TaxSetupPage = lazyWithRetry(() => import('./pages/admin/tax/TaxSetupPage'));
+const AttendancePolicyPage = lazyWithRetry(() => import('./pages/admin/settings/AttendancePolicyPage'));
+const SettingsSetupPage = lazyWithRetry(() => import('./pages/admin/settings/SettingsSetupPage'));
+const OrgMastersPage = lazyWithRetry(() => import('./pages/admin/company/OrgMastersPage'));
+const ComplianceSetupPage = lazyWithRetry(() => import('./pages/admin/compliance/ComplianceSetupPage'));
+const MorePage              = lazyWithRetry(() => import('./pages/common/MorePage'));
+const AboutUpdatesPage      = lazyWithRetry(() => import('./pages/common/AboutUpdatesPage'));
+const NotFoundPage = lazyWithRetry(() => import('./pages/common/NotFoundPage'));
 
 function isAuthed() {
   return !!localStorage.getItem('accessToken');

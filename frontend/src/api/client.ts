@@ -134,8 +134,41 @@ async function refreshAccessToken(): Promise<{ token: string | null; sessionDead
   return refreshPromise;
 }
 
+const PUBLIC_API_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/time', '/health'];
+
+function isPublicPath(path: string): boolean {
+  return PUBLIC_API_PATHS.some((p) => path === p || path.startsWith(`${p}?`) || path.startsWith(`${p}/`));
+}
+
+function clearAuthAndRedirect(): void {
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('refreshToken');
+  try {
+    if (useAuthStore.getState().user !== null) {
+      useAuthStore.getState().logout();
+    }
+  } catch {
+    /* ignore */
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hash !== '#/login' &&
+    !window.location.hash.startsWith('#/unsupported-device')
+  ) {
+    window.location.hash = '#/login';
+  }
+}
+
 export async function api<T>(path: string, options: RequestInit = {}, _retried = false): Promise<T> {
   const token = getToken();
+  const publicRoute = isPublicPath(path);
+  if (!token && !publicRoute) {
+    clearAuthAndRedirect();
+    const err = new Error('Session expired. Please login again.') as Error & { status?: number };
+    err.status = 401;
+    throw err;
+  }
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -152,13 +185,15 @@ export async function api<T>(path: string, options: RequestInit = {}, _retried =
     throw new Error('Cannot reach the server. Please check your connection or try again in a moment.');
   }
 
-  if (res.status === 401 && !_retried) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed.token) return api<T>(path, options, true);
-    if (refreshed.sessionDead) {
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      useAuthStore.getState().logout();
+  if (res.status === 401 && !publicRoute) {
+    if (!_retried) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed.token) return api<T>(path, options, true);
+      if (refreshed.sessionDead) {
+        clearAuthAndRedirect();
+      }
+    } else {
+      clearAuthAndRedirect();
     }
   }
 
@@ -166,10 +201,13 @@ export async function api<T>(path: string, options: RequestInit = {}, _retried =
     const body = await res.json().catch(() => ({}));
     if (handleSecurityRejection(body)) {
       const msg = Array.isArray(body.message) ? body.message.join(', ') : body.message;
-      throw new Error(msg || 'This device or account is not permitted to access Workora HRMS.');
+      const err = new Error(msg || 'This device or account is not permitted to access Workora HRMS.') as Error & { status?: number };
+      err.status = res.status;
+      throw err;
     }
     const msg = Array.isArray(body.message) ? body.message.join(', ') : (body.message || `Request failed: ${res.status}`);
-    const error = new Error(msg) as Error & { code?: string; details?: any };
+    const error = new Error(msg) as Error & { status?: number; code?: string; details?: any };
+    error.status = res.status;
     if (typeof body.code === 'string') error.code = body.code;
     if (body.details !== undefined) error.details = body.details;
     throw error;
