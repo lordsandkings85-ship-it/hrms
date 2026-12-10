@@ -1,4 +1,4 @@
-import { session, shell } from 'electron';
+import { session, shell, systemPreferences } from 'electron';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
 
@@ -25,7 +25,7 @@ export function registerSecurity(app: Electron.App): void {
     return url === renderer || url.startsWith(renderer + '#');
   };
 
-  const ALLOWED_PERMISSIONS = new Set(['geolocation', 'notifications']);
+  const ALLOWED_PERMISSIONS = new Set(['geolocation', 'notifications', 'media']);
 
   app.whenReady().then(() => {
     const ses = session.defaultSession;
@@ -47,6 +47,7 @@ export function registerSecurity(app: Electron.App): void {
             `connect-src 'self' blob: ${connectSrc}; ` +
             "worker-src 'self' blob:; " +
             "frame-src 'self' blob:; " +
+            "media-src 'self' blob: mediastream:; " +
             "object-src 'none'; " +
             "base-uri 'self'; " +
             "form-action 'self';",
@@ -55,11 +56,29 @@ export function registerSecurity(app: Electron.App): void {
       });
     });
 
-    // GPS attendance is a core feature: allow location/notifications only for
-    // the trusted app document, and keep every other permission denied.
+    // GPS & live camera attendance are core features: allow location,
+    // camera (video only), and notifications only for the trusted app document.
     ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
       const url = details?.requestingUrl || webContents.getURL();
-      callback(ALLOWED_PERMISSIONS.has(permission) && trustedRendererOrigin(url));
+      if (!ALLOWED_PERMISSIONS.has(permission) || !trustedRendererOrigin(url)) {
+        callback(false);
+        return;
+      }
+      if (permission === 'media') {
+        const mediaTypes = (details as { mediaTypes?: string[] })?.mediaTypes;
+        if (Array.isArray(mediaTypes) && mediaTypes.some((t) => t !== 'video')) {
+          callback(false);
+          return;
+        }
+        if (process.platform === 'darwin') {
+          systemPreferences
+            .askForMediaAccess('camera')
+            .then((granted) => callback(granted))
+            .catch(() => callback(false));
+          return;
+        }
+      }
+      callback(true);
     });
 
     ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
