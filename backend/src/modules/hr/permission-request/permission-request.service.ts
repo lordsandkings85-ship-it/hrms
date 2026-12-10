@@ -302,6 +302,7 @@ export class PermissionRequestService {
     const where: any = {
       ...(groupWide ? {} : { companyId: filters.companyId }),
       ...(filters.employeeId ? { employeeId: filters.employeeId } : {}),
+      employee: { status: { not: 'ex-employee' } },
     };
     if (filters.status && filters.status !== 'all' && ['pending', 'approved', 'rejected', 'cancelled'].includes(filters.status)) {
       where.status = filters.status;

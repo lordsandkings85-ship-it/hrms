@@ -117,7 +117,7 @@ export class EmployeesService {
   async findAll(
     companyId: string,
     userId: string,
-    opts: { page?: number; pageSize?: number; search?: string; departmentId?: string; status?: string; companyId?: string },
+    opts: { page?: number; pageSize?: number; search?: string; departmentId?: string; status?: string; companyId?: string; includeExEmployees?: boolean },
   ) {
     const page = opts.page && opts.page > 0 ? opts.page : 1;
     const pageSize = opts.pageSize && opts.pageSize > 0 ? Math.min(opts.pageSize, 100) : 50;
@@ -139,7 +139,11 @@ export class EmployeesService {
         },
       },
       isSystem: false,
-      ...(opts.status && opts.status !== 'All' ? { status: opts.status } : {}),
+      ...(opts.status && opts.status !== 'All'
+        ? { status: opts.status }
+        : !opts.includeExEmployees
+          ? { status: { not: 'ex-employee' } }
+          : {}),
       ...(opts.departmentId ? { departmentId: opts.departmentId } : {}),
       ...(opts.search
         ? {

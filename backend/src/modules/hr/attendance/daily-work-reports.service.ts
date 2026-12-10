@@ -115,11 +115,16 @@ export class DailyWorkReportsService {
   ) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
     const search = query.search?.trim();
+    const employeeWhere: any = {
+      isSystem: false,
+      status: { not: 'ex-employee' },
+      ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+    };
     const reports = await this.prisma.dailyWorkReport.findMany({
       where: {
-        ...(groupWide ? { employee: { isSystem: false } } : { companyId, employee: { isSystem: false } }),
+        ...(groupWide ? {} : { companyId }),
+        employee: employeeWhere,
         ...(query.employeeId ? { employeeId: query.employeeId } : {}),
-        ...(query.departmentId ? { employee: { departmentId: query.departmentId } } : {}),
         ...(query.from || query.to
           ? {
               date: {

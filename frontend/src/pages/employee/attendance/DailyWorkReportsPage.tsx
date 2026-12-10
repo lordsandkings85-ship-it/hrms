@@ -71,11 +71,12 @@ function AdminWorkReports() {
   });
   const employees = useMemo(() => {
     const raw = Array.isArray(employeesData?.items) ? employeesData.items : [];
-    const active = raw.filter((e: any) => !e.status || e.status === 'ACTIVE');
-    const base = active.length ? active : raw;
-    return base.slice().sort((a: any, b: any) =>
-      `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`)
-    );
+    return raw
+      .filter((e: any) => !e.status || e.status.toLowerCase() !== 'ex-employee')
+      .slice()
+      .sort((a: any, b: any) =>
+        `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`)
+      );
   }, [employeesData]);
 
   const sidebarEmployees = useMemo(() => {

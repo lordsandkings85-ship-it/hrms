@@ -40,6 +40,7 @@ export class EmployeesController {
     @Query('departmentId') departmentId?: string,
     @Query('status') status?: string,
     @Query('companyId') companyId?: string,
+    @Query('includeExEmployees') includeExEmployees?: string,
   ) {
     return this.employeesService.findAll(user.companyId, user.userId, {
       page: page ? Number(page) : undefined,
@@ -48,6 +49,7 @@ export class EmployeesController {
       departmentId,
       status,
       companyId,
+      includeExEmployees: includeExEmployees === 'true',
     });
   }
 

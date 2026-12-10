@@ -47,7 +47,7 @@ describe('AttendanceService.listRegularizations', () => {
     const { service, prisma } = buildService();
     await service.listRegularizations(companyId, 'approved');
     expect(prisma.regularizationRequest.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { employee: { companyId }, status: 'approved' } }),
+      expect.objectContaining({ where: { employee: { companyId, status: { not: 'ex-employee' } }, status: 'approved' } }),
     );
   });
 
@@ -55,7 +55,7 @@ describe('AttendanceService.listRegularizations', () => {
     const { service, prisma } = buildService();
     await service.listRegularizations(companyId, 'all');
     expect(prisma.regularizationRequest.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { employee: { companyId } } }),
+      expect.objectContaining({ where: { employee: { companyId, status: { not: 'ex-employee' } } } }),
     );
   });
 
@@ -879,7 +879,7 @@ describe('AttendanceService.getRegularizationReport', () => {
     const { service, prisma } = buildService();
     await service.getRegularizationReport(companyId, 'u-1', {});
     expect(prisma.regularizationRequest.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { employee: { companyId } } }),
+      expect.objectContaining({ where: { employee: { companyId, status: { not: 'ex-employee' } } } }),
     );
   });
 
@@ -887,7 +887,7 @@ describe('AttendanceService.getRegularizationReport', () => {
     const { service, prisma } = buildService({ groupWide: true });
     await service.getRegularizationReport(companyId, 'u-1', { companyId: 'c-x' });
     expect(prisma.regularizationRequest.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { employee: { companyId: 'c-x', isSystem: false } } }),
+      expect.objectContaining({ where: { employee: { companyId: 'c-x', isSystem: false, status: { not: 'ex-employee' } } } }),
     );
   });
 
@@ -926,10 +926,10 @@ describe('AttendanceService.getRegularizationReport', () => {
     }
     const wheres = (prisma.regularizationRequest.findMany as jest.Mock).mock.calls.map((c) => c[0].where);
     expect(wheres).toEqual([
-      { employee: { companyId }, status: 'pending' },
-      { employee: { companyId }, status: 'approved' },
-      { employee: { companyId }, status: 'rejected' },
-      { employee: { companyId }, status: 'cancelled' },
+      { employee: { companyId, status: { not: 'ex-employee' } }, status: 'pending' },
+      { employee: { companyId, status: { not: 'ex-employee' } }, status: 'approved' },
+      { employee: { companyId, status: { not: 'ex-employee' } }, status: 'rejected' },
+      { employee: { companyId, status: { not: 'ex-employee' } }, status: 'cancelled' },
     ]);
   });
 
@@ -1086,7 +1086,7 @@ describe('AttendanceService.getRegularizationSummary', () => {
     const groupByCalls = (prisma.regularizationRequest.groupBy as jest.Mock).mock.calls;
     expect(groupByCalls).toHaveLength(2);
     for (const [args] of groupByCalls) {
-      expect(args.where).toEqual({ employee: { companyId } });
+      expect(args.where).toEqual({ employee: { companyId, status: { not: 'ex-employee' } } });
     }
   });
 });

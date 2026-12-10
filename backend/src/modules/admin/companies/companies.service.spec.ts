@@ -254,7 +254,7 @@ describe('CompaniesService', () => {
       await svc.listCompanyEmployees('u-1', 'c-2');
 
       expect(prisma.employee.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { companyId: 'c-2' } }),
+        expect.objectContaining({ where: { companyId: 'c-2', status: { not: 'ex-employee' } } }),
       );
     });
 
@@ -265,7 +265,7 @@ describe('CompaniesService', () => {
       await svc.listAllGroupEmployees('u-1');
 
       expect(prisma.employee.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { companyId: { in: ['c-1', 'c-2'] } } }),
+        expect.objectContaining({ where: { companyId: { in: ['c-1', 'c-2'] }, status: { not: 'ex-employee' } } }),
       );
     });
 
@@ -282,7 +282,7 @@ describe('CompaniesService', () => {
       await svc.listAllGroupEmployees('u-1');
 
       expect(prisma.employee.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: {} }),
+        expect.objectContaining({ where: { status: { not: 'ex-employee' } } }),
       );
     });
 
@@ -299,7 +299,7 @@ describe('CompaniesService', () => {
       await svc.listAllGroupEmployees('u-1');
 
       expect(prisma.employee.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { companyId: { in: ['c-1'] } } }),
+        expect.objectContaining({ where: { companyId: { in: ['c-1'] }, status: { not: 'ex-employee' } } }),
       );
     });
   });

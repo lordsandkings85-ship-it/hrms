@@ -448,11 +448,13 @@ export interface LoginStatus {
 }
 
 export const employeesApi = {
-  list: (params: { page?: number; pageSize?: number; search?: string } = {}) => {
+  list: (params: { page?: number; pageSize?: number; search?: string; status?: string; includeExEmployees?: boolean } = {}) => {
     const qs = new URLSearchParams();
     if (params.page) qs.set('page', String(params.page));
     if (params.pageSize) qs.set('pageSize', String(params.pageSize));
     if (params.search) qs.set('search', params.search);
+    if (params.status) qs.set('status', params.status);
+    if (params.includeExEmployees) qs.set('includeExEmployees', 'true');
     return api<{ items: Employee[]; total: number; page: number; totalPages: number }>(
       `/employees?${qs.toString()}`,
     );

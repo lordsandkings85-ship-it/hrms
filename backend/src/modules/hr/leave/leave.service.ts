@@ -617,7 +617,9 @@ export class LeaveService {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
     const rows = await this.prisma.leaveRequest.findMany({
       where: {
-        ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
+        employee: groupWide
+          ? { isSystem: false, status: { not: 'ex-employee' } }
+          : { companyId, isSystem: false, status: { not: 'ex-employee' } },
         status: 'pending',
       },
       include: {
@@ -764,7 +766,7 @@ export class LeaveService {
     return this.prisma.leaveRequest.findMany({
       where: {
         employee: {
-          ...(groupWide ? { isSystem: false } : { companyId, isSystem: false }),
+          ...(groupWide ? { isSystem: false, status: { not: 'ex-employee' } } : { companyId, isSystem: false, status: { not: 'ex-employee' } }),
           ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
         },
         ...(filters.status && filters.status !== 'all' ? { status: filters.status } : {}),

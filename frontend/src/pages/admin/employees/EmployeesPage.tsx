@@ -151,7 +151,7 @@ export default function EmployeesPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ['employees', debouncedSearch, page],
-    queryFn: () => employeesApi.list({ search: debouncedSearch, page }),
+    queryFn: () => employeesApi.list({ search: debouncedSearch, page, includeExEmployees: true }),
   });
 
   const { data: loginStatuses } = useQuery({
@@ -449,6 +449,7 @@ export default function EmployeesPage() {
                       <option value="All">All</option>
                       <option value="Active">Active</option>
                       <option value="Inactive">Inactive</option>
+                      <option value="ex-employee">Ex-Employee</option>
                     </select>
                   </td>
                   <td className="p-1 border-r border-slate-200 dark:border-slate-700"></td>

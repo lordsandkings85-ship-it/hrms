@@ -892,8 +892,8 @@ export default function Layout() {
   const workReportEmployeeChildren: NavChild[] = (() => {
     if (!isSystemAdmin && !isHr) return [];
     const raw = Array.isArray(sidebarEmployeesData?.items) ? sidebarEmployeesData.items : [];
-    const active = raw.filter((e) => !e.status || e.status === 'ACTIVE');
-    const list = (active.length ? active : raw)
+    const list = raw
+      .filter((e) => !e.status || e.status.toLowerCase() !== 'ex-employee')
       .slice()
       .sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
     return [

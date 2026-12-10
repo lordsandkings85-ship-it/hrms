@@ -328,7 +328,7 @@ export class CompaniesService {
     }
 
     return this.prisma.employee.findMany({
-      where: { companyId },
+      where: { companyId, status: { not: 'ex-employee' } },
       include: {
         department: true,
         designation: true,
@@ -345,7 +345,10 @@ export class CompaniesService {
    */
   async listAllGroupEmployees(userId: string) {
     const groupWide = await isGroupWideUser(this.prisma, userId);
-    const where = groupWide ? {} : { companyId: { in: [...(await this.accessibleCompanyIds(userId))] } };
+    const where = {
+      ...(groupWide ? {} : { companyId: { in: [...(await this.accessibleCompanyIds(userId))] } }),
+      status: { not: 'ex-employee' },
+    };
 
     return this.prisma.employee.findMany({
       where,

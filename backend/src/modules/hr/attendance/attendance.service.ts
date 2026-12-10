@@ -877,10 +877,14 @@ export class AttendanceService {
     const startOfDay = new Date(day.getFullYear(), day.getMonth(), day.getDate());
     const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
 
+    const employeeScope = groupWide
+      ? { isSystem: false, status: { not: 'ex-employee' } }
+      : { companyId, isSystem: false, status: { not: 'ex-employee' } };
+
     const [logs, halfDayLeaves] = await Promise.all([
       this.prisma.attendanceLog.findMany({
         where: {
-          ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
+          employee: employeeScope,
           date: { gte: startOfDay, lt: endOfDay },
         },
         include: {
@@ -901,7 +905,7 @@ export class AttendanceService {
         where: {
           status: 'approved',
           isHalfDay: true,
-          ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
+          employee: employeeScope,
           startDate: { lte: endOfDay },
           endDate: { gte: startOfDay },
         },
@@ -1222,7 +1226,9 @@ export class AttendanceService {
 
     const logs = await this.prisma.attendanceLog.findMany({
       where: {
-        ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
+        employee: groupWide
+          ? { isSystem: false, status: { not: 'ex-employee' } }
+          : { companyId, isSystem: false, status: { not: 'ex-employee' } },
         date: { gte: start, lt: end },
       },
       include: {
@@ -1382,7 +1388,9 @@ export class AttendanceService {
 
     const logs = await this.prisma.attendanceLog.findMany({
       where: {
-        ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
+        employee: groupWide
+          ? { isSystem: false, status: { not: 'ex-employee' } }
+          : { companyId, isSystem: false, status: { not: 'ex-employee' } },
         date: { gte: start, lt: end },
       },
       select: { employeeId: true, date: true, status: true, checkIn: true, checkOut: true, attendanceStatus: true, extraMinutes: true, overtimeMinutes: true },
@@ -1400,7 +1408,9 @@ export class AttendanceService {
       where: {
         status: 'approved',
         isHalfDay: true,
-        ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId, isSystem: false } }),
+        employee: groupWide
+          ? { isSystem: false, status: { not: 'ex-employee' } }
+          : { companyId, isSystem: false, status: { not: 'ex-employee' } },
         startDate: { lt: end },
         endDate: { gte: start },
       },
@@ -1811,7 +1821,9 @@ export class AttendanceService {
     return this.prisma.regularizationRequest.findMany({
       where: {
         status: 'pending',
-        ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId } }),
+        employee: groupWide
+          ? { isSystem: false, status: { not: 'ex-employee' } }
+          : { companyId, status: { not: 'ex-employee' } },
       },
       include: {
         employee: {
@@ -1837,7 +1849,9 @@ export class AttendanceService {
   async listRegularizations(companyId: string, status?: string, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
     const where: any = {
-      ...(groupWide ? { employee: { isSystem: false } } : { employee: { companyId } }),
+      employee: groupWide
+        ? { isSystem: false, status: { not: 'ex-employee' } }
+        : { companyId, status: { not: 'ex-employee' } },
     };
     if (status && status !== 'all' && ['pending', 'approved', 'rejected'].includes(status)) {
       where.status = status;
@@ -1901,9 +1915,9 @@ export class AttendanceService {
 
     const employeeFilter: any = groupWide
       ? filters.companyId
-        ? { companyId: filters.companyId, isSystem: false }
-        : { isSystem: false }
-      : { companyId };
+        ? { companyId: filters.companyId, isSystem: false, status: { not: 'ex-employee' } }
+        : { isSystem: false, status: { not: 'ex-employee' } }
+      : { companyId, status: { not: 'ex-employee' } };
     if (filters.departmentId) employeeFilter.departmentId = filters.departmentId;
     if (filters.designationId) employeeFilter.designationId = filters.designationId;
     if (filters.branchId) employeeFilter.branchId = filters.branchId;
