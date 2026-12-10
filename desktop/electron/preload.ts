@@ -9,6 +9,7 @@ export interface ElectronAPI {
 
   getVersion: () => Promise<string>;
   getPlatform: () => Promise<string>;
+  getLocation: () => Promise<{ lat: number; lng: number; accuracy?: number } | null>;
 
   /** Authoritative, main-process-collected environment snapshot. */
   deviceContext?: {
@@ -74,6 +75,7 @@ function exposeAPI(): void {
 
     getVersion: () => ipcRenderer.invoke('app:version'),
     getPlatform: () => ipcRenderer.invoke('app:platform'),
+    getLocation: () => ipcRenderer.invoke('app:location'),
 
     // Synchronous so the very first HTTP request already carries the
     // Windows/VM context. The main process validates the IPC sender.

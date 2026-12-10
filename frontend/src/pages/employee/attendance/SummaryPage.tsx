@@ -8,6 +8,7 @@ import { RingChart } from '../../../components/ui/RingChart';
 import { DataTable, Column } from '../../../components/ui/DataTable';
 import { getServerYear, getServerMonth } from '../../../utils/serverTime';
 import { fmtTime12 } from '../../../utils/formatDate';
+import { CheckInPhotoButton, CheckInPhotoModal } from '../../../components/attendance/CheckInPhotoModal';
 import {
   exportAllReport,
   exportEmployeeReport,
@@ -27,6 +28,7 @@ function AdminSummary() {
   const [month, setMonth] = useState(getServerMonth());
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmpId, setSelectedEmpId] = useState<string | null>(null);
+  const [previewLog, setPreviewLog] = useState<any | null>(null);
 
   const { data: logs, isLoading: logsLoading } = useQuery({
     queryKey: ['attendance-monthly-report', year, month],
@@ -369,6 +371,9 @@ function AdminSummary() {
     { key: 'method', header: 'Method', render: (row: any) => (
       <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 capitalize">{row.method || 'WEB'}</span>
     )},
+    { key: 'photo', header: 'Photo', render: (row: any) => (
+      <CheckInPhotoButton log={row} onSelect={setPreviewLog} />
+    )},
     { key: 'status', header: 'Status', render: (row: any) => {
       const map: Record<string, string> = {
         present: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
@@ -539,6 +544,7 @@ function AdminSummary() {
           )}
         </>
       )}
+      <CheckInPhotoModal log={previewLog} onClose={() => setPreviewLog(null)} />
     </div>
   );
 }
@@ -549,6 +555,7 @@ function EmployeeSummary() {
 
   const [year, setYear] = useState(getServerYear());
   const [month, setMonth] = useState(getServerMonth());
+  const [previewLog, setPreviewLog] = useState<any | null>(null);
 
   const { data: summary, isLoading } = useQuery({
     queryKey: ['attendance-summary', empId, year, month],
@@ -706,6 +713,9 @@ function EmployeeSummary() {
                 { key: 'method', header: 'Method', render: (row: any) => (
                   <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 capitalize">{row.method || 'WEB'}</span>
                 )},
+                { key: 'photo', header: 'Photo', render: (row: any) => (
+                  <CheckInPhotoButton log={row} onSelect={setPreviewLog} />
+                )},
                 { key: 'status', header: 'Status', render: (row: any) => {
                   const map: Record<string, string> = {
                     present: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
@@ -739,6 +749,16 @@ function EmployeeSummary() {
           No summary data found for this period.
         </div>
       )}
+      <CheckInPhotoModal
+        log={previewLog}
+        onClose={() => setPreviewLog(null)}
+        employeeLabel={
+          user?.employee
+            ? `${user.employee.firstName || ''} ${user.employee.lastName || ''}`.trim() +
+              (user.employee.employeeCode ? ` (${user.employee.employeeCode})` : '')
+            : undefined
+        }
+      />
     </div>
   );
 }

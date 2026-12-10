@@ -7,6 +7,7 @@ import { useAuthStore } from '../../../store/useAuthStore';
 import { useToast } from '../../../components/ui/ToastProvider';
 import { DataTable, Column } from '../../../components/ui/DataTable';
 import { Modal } from '../../../components/ui/Modal';
+import { acquireBestLocation } from '../../../utils/geolocation';
 import { CheckInPhotoCapture } from '../../../components/attendance/CheckInPhotoCapture';
 
 function useIsAdmin() {
@@ -391,18 +392,18 @@ function EmployeeGeofence() {
   const [geofenceConfig, setGeofenceConfig] = useState<any>(null);
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
 
-  const fetchGPS = useCallback(() => {
-    if (!navigator.geolocation) { setGpsError('Geolocation not supported'); return; }
-    setGpsLoading(true); setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null);
-        setGpsLoading(false);
-      },
-      (err) => { setGpsError(err.message || 'Location access denied'); setGpsLoading(false); },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  const fetchGPS = useCallback(async () => {
+    setGpsLoading(true);
+    setGpsError(null);
+    const res = await acquireBestLocation();
+    if (res.coords) {
+      setGpsCoords(res.coords);
+      setGpsAccuracy(res.accuracy);
+      setGpsError(null);
+    } else {
+      setGpsError(res.error || 'Location unavailable');
+    }
+    setGpsLoading(false);
   }, []);
 
   useEffect(() => {

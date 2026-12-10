@@ -4,6 +4,7 @@ import { MapPin, Navigation, Play, RefreshCw } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { attendanceApi, attendanceApiExt } from '../../api/client';
 import { useToast } from '../ui/ToastProvider';
+import { acquireBestLocation } from '../../utils/geolocation';
 import { CheckInPhotoCapture } from './CheckInPhotoCapture';
 
 interface CheckInDialogProps {
@@ -44,25 +45,18 @@ export function CheckInDialog({
   const [gpsLoading, setGpsLoading] = useState(false);
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
 
-  const fetchGPS = useCallback(() => {
-    if (!navigator.geolocation) {
-      setGpsError('Geolocation not supported');
-      return;
-    }
+  const fetchGPS = useCallback(async () => {
     setGpsLoading(true);
     setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null);
-        setGpsLoading(false);
-      },
-      (err) => {
-        setGpsError(err.message || 'Location access denied');
-        setGpsLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
+    const res = await acquireBestLocation();
+    if (res.coords) {
+      setGpsCoords(res.coords);
+      setGpsAccuracy(res.accuracy);
+      setGpsError(null);
+    } else {
+      setGpsError(res.error || 'Location unavailable');
+    }
+    setGpsLoading(false);
   }, []);
 
   useEffect(() => {
@@ -135,7 +129,9 @@ export function CheckInDialog({
             gpsLoading
               ? 'border-[var(--border)] bg-[var(--surface-alt)]'
               : gpsError
-                ? 'border-red-500/30 bg-red-500/5'
+                ? gpsRequired
+                  ? 'border-red-500/30 bg-red-500/5'
+                  : 'border-amber-500/30 bg-amber-500/5'
                 : isWithinGeofence === true
                   ? 'border-emerald-500/30 bg-emerald-500/5'
                   : isWithinGeofence === false
@@ -150,8 +146,10 @@ export function CheckInDialog({
             {gpsLoading && <p className="text-xs font-semibold text-[var(--text-muted)]">Detecting GPS location…</p>}
             {gpsError && (
               <>
-                <p className="text-xs font-bold text-red-500">Location Unavailable</p>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">{gpsError}</p>
+                <p className={`text-xs font-bold ${gpsRequired ? 'text-red-500' : 'text-amber-500'}`}>
+                  {gpsRequired ? 'Location Unavailable (Required)' : 'Location Unavailable (Optional)'}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">{gpsError}</p>
               </>
             )}
             {!gpsLoading && !gpsError && isWithinGeofence === true && (

@@ -10,28 +10,74 @@ interface CheckInPhotoCaptureProps {
 }
 
 /**
- * Acquire a webcam MediaStream with fallback from 640x480 user-facing
+ * Call getUserMedia with a bounded timeout so a wedged Windows camera driver
+ * does not hang the UI indefinitely; stop any stream that resolves after timeout.
+ */
+function getUserMediaWithTimeout(
+  constraints: MediaStreamConstraints,
+  timeoutMs = 7000,
+): Promise<MediaStream> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const err: any = new Error('Timeout starting video source');
+      err.name = 'AbortError';
+      reject(err);
+    }, timeoutMs);
+
+    navigator.mediaDevices
+      .getUserMedia(constraints)
+      .then((stream) => {
+        window.clearTimeout(timer);
+        if (settled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        settled = true;
+        resolve(stream);
+      })
+      .catch((err) => {
+        window.clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        reject(err);
+      });
+  });
+}
+
+/**
+ * Acquire a webcam MediaStream with fallback from compact 640x480@15fps
  * constraints to generic `{ video: true }` and finally alternate videoinput
- * devices (avoids Windows Chrome "Timeout starting video source" when a
- * default IR/virtual camera stalls).
+ * devices (avoids Windows Chrome/Electron "Timeout starting video source"
+ * when a default IR/virtual camera stalls).
  */
 async function acquireCameraStream(preferredDeviceId?: string): Promise<MediaStream> {
   if (preferredDeviceId) {
-    return navigator.mediaDevices.getUserMedia({
-      video: { deviceId: { exact: preferredDeviceId } },
-      audio: false,
-    });
+    try {
+      return await getUserMediaWithTimeout({
+        video: { deviceId: { exact: preferredDeviceId }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') throw err;
+      return await getUserMediaWithTimeout({
+        video: { deviceId: { exact: preferredDeviceId } },
+        audio: false,
+      });
+    }
   }
 
   const attempts: MediaStreamConstraints[] = [
-    { video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 30 } }, audio: false },
     { video: true, audio: false },
   ];
 
   let lastError: any = null;
   for (const constraints of attempts) {
     try {
-      return await navigator.mediaDevices.getUserMedia(constraints);
+      return await getUserMediaWithTimeout(constraints);
     } catch (err: any) {
       lastError = err;
       if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
@@ -40,13 +86,15 @@ async function acquireCameraStream(preferredDeviceId?: string): Promise<MediaStr
     }
   }
 
-  // Fallback across any alternate cameras if the system default camera timed out.
+  // Fallback across alternate physical/USB cameras if the default camera timed out.
   if (navigator.mediaDevices.enumerateDevices) {
     const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
     const cams = all.filter((d) => d.kind === 'videoinput' && d.deviceId);
-    for (const cam of cams) {
+    // Try secondary cameras first since device 0 already timed out above.
+    const ordered = cams.length > 1 ? [...cams.slice(1), cams[0]] : [];
+    for (const cam of ordered) {
       try {
-        return await navigator.mediaDevices.getUserMedia({
+        return await getUserMediaWithTimeout({
           video: { deviceId: { exact: cam.deviceId } },
           audio: false,
         });
@@ -88,7 +136,15 @@ export function CheckInPhotoCapture({
     setCameraOpen(false);
   };
 
+  const refreshCameraList = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const videoDevices = list.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    setCameras(videoDevices);
+  };
+
   useEffect(() => {
+    void refreshCameraList();
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
@@ -103,13 +159,6 @@ export function CheckInPhotoCapture({
       void videoRef.current.play().catch(() => {});
     }
   }, [cameraOpen]);
-
-  const refreshCameraList = async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-    const videoDevices = list.filter((d) => d.kind === 'videoinput' && d.deviceId);
-    setCameras(videoDevices);
-  };
 
   const openCamera = async (deviceId?: string) => {
     if (startingCamera) return;
@@ -135,8 +184,10 @@ export function CheckInPhotoCapture({
       const raw = err?.message || '';
       if (/timeout starting video source/i.test(raw) || err?.name === 'AbortError' || err?.name === 'NotReadableError') {
         setCameraError(
-          'Camera timed out ("Timeout starting video source"). Close any other app/tab using the webcam (Zoom, Teams, Camera) or select another camera below and retry.',
+          'Camera timed out ("Timeout starting video source"). Close any app using the webcam (Zoom, Teams, Windows Camera), ensure Windows Settings → Privacy & security → Camera allows desktop/browser access, or select another camera.',
         );
+      } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+        setCameraError('No working webcam detected on this device. Connect/enable a camera and retry.');
       } else {
         setCameraError(raw || 'Camera permission denied or no camera detected.');
       }

@@ -12,6 +12,7 @@ import { useToast } from '../../../components/ui/ToastProvider';
 import { getServerNow, getServerDate, getServerYear, getServerMonth, getServerISO } from '../../../utils/serverTime';
 import { useShiftRemaining, fmtShiftHM } from '../../../hooks/useShiftRemaining';
 import { fmtDateShort, fmtTime12, fmt24To12 } from '../../../utils/formatDate';
+import { acquireBestLocation } from '../../../utils/geolocation';
 import { CheckInPhotoCapture } from '../../../components/attendance/CheckInPhotoCapture';
 
 type TabKey = 'checkin' | 'regularize';
@@ -71,18 +72,18 @@ export default function MyAttendancePage() {
   const noWorkCutoffMinutes = 18 * 60 + 30;
   const currentMinutes = nowTick.getHours() * 60 + nowTick.getMinutes();
 
-  const fetchGPS = useCallback(() => {
-    if (!navigator.geolocation) { setGpsError('Geolocation not supported'); return; }
-    setGpsLoading(true); setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGpsCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null);
-        setGpsLoading(false);
-      },
-      (err) => { setGpsError(err.message || 'Location access denied'); setGpsLoading(false); },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  const fetchGPS = useCallback(async () => {
+    setGpsLoading(true);
+    setGpsError(null);
+    const res = await acquireBestLocation();
+    if (res.coords) {
+      setGpsCoords(res.coords);
+      setGpsAccuracy(res.accuracy);
+      setGpsError(null);
+    } else {
+      setGpsError(res.error || 'Location unavailable');
+    }
+    setGpsLoading(false);
   }, []);
 
   useEffect(() => { fetchGPS(); }, [fetchGPS]);

@@ -12,6 +12,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { Spinner as CustomSpinner } from '../../../components/ui/Spinner';
 import { getServerYear, getServerMonth } from '../../../utils/serverTime';
 import { fmtDateCompact, fmtTime12 } from '../../../utils/formatDate';
+import { CheckInPhotoButton, CheckInPhotoModal } from '../../../components/attendance/CheckInPhotoModal';
 
 export default function MyViewAttendancePage() {
   const { user } = useAuthStore();
@@ -19,6 +20,7 @@ export default function MyViewAttendancePage() {
 
   const [currentYear, setCurrentYear] = useState(getServerYear());
   const [currentMonth, setCurrentMonth] = useState(getServerMonth());
+  const [previewLog, setPreviewLog] = useState<any | null>(null);
 
   const { data: historyLogs, isLoading: isLoadingHistory } = useQuery({
     queryKey: ['attendance-history-view', myEmpId, currentYear, currentMonth],
@@ -81,7 +83,8 @@ export default function MyViewAttendancePage() {
           title,
           date: dateStr,
           backgroundColor: color,
-          textColor: '#ffffff'
+          textColor: '#ffffff',
+          extendedProps: { log: row },
         };
       }
       return acc;
@@ -188,6 +191,10 @@ export default function MyViewAttendancePage() {
                   right: 'prev,next today'
                 }}
                 events={allEvents}
+                eventClick={(info) => {
+                  const log = info.event.extendedProps?.log;
+                  if (log?.checkInPhotoUrl) setPreviewLog(log);
+                }}
                 datesSet={(arg) => {
                   setCurrentYear(arg.view.currentStart.getFullYear());
                   setCurrentMonth(arg.view.currentStart.getMonth() + 1);
@@ -240,7 +247,10 @@ export default function MyViewAttendancePage() {
                       <span>Out: {row.checkOut ? fmtTime12(row.checkOut) : '—'}</span>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="flex items-center gap-2 text-right">
+                    {row.checkInPhotoUrl && (
+                      <CheckInPhotoButton log={row} onSelect={setPreviewLog} />
+                    )}
                     {row.regularizationNote ? (
                       <span className="text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full border bg-amber-500/10 text-amber-500 border-amber-500/20">
                         Regularized
@@ -257,6 +267,16 @@ export default function MyViewAttendancePage() {
           )}
         </div>
       </div>
+      <CheckInPhotoModal
+        log={previewLog}
+        onClose={() => setPreviewLog(null)}
+        employeeLabel={
+          user?.employee
+            ? `${user.employee.firstName || ''} ${user.employee.lastName || ''}`.trim() +
+              (user.employee.employeeCode ? ` (${user.employee.employeeCode})` : '')
+            : undefined
+        }
+      />
     </div>
   );
 }

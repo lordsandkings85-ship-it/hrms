@@ -10,6 +10,7 @@ declare global {
       onMaximizeChange: (callback: (maximized: boolean) => void) => () => void;
       getVersion: () => Promise<string>;
       getPlatform: () => Promise<string>;
+      getLocation?: () => Promise<{ lat: number; lng: number; accuracy?: number } | null>;
       // Synchronous environment snapshot injected by the trusted preload
       // bridge. Used for server-side platform/VM validation on every request.
       deviceContext?: {

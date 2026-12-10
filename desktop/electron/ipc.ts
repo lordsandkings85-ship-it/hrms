@@ -1,4 +1,6 @@
 import { ipcMain, dialog, shell, clipboard, BrowserWindow, app, nativeTheme } from 'electron';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import ElectronStore from 'electron-store';
 import { checkForUpdatesNow, downloadUpdateNow, installUpdate } from './updater';
 import { getActiveDeviceContext, setLastKnownEmail } from './environment-risk';
@@ -29,6 +31,43 @@ export function getWindowBounds(): WindowBounds {
 
 export function saveWindowBounds(bounds: WindowBounds): void {
   store.set('window', bounds);
+}
+
+const execFileAsync = promisify(execFile);
+
+async function getWindowsLocation(): Promise<{ lat: number; lng: number; accuracy?: number } | null> {
+  if (process.platform !== 'win32') return null;
+  const script = [
+    'Add-Type -AssemblyName System.Runtime.WindowsRuntime',
+    '$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq "AsTask" -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq "IAsyncOperation`1" })[0]',
+    '[Windows.Devices.Geolocation.Geolocator, Windows.Devices.Geolocation, ContentType=WindowsRuntime] | Out-Null',
+    '$geo = New-Object Windows.Devices.Geolocation.Geolocator',
+    '$geo.DesiredAccuracyInMeters = 500',
+    '$op = $geo.GetGeopositionAsync([TimeSpan]::FromMinutes(5), [TimeSpan]::FromSeconds(6))',
+    '$task = $asTask.MakeGenericMethod([Windows.Devices.Geolocation.Geoposition]).Invoke($null, @($op))',
+    '$task.Wait(7000) | Out-Null',
+    'if (-not $task.IsCompleted -or $task.IsFaulted) { exit 1 }',
+    '$c = $task.Result.Coordinate',
+    'Write-Output ("{0},{1},{2}" -f $c.Point.Position.Latitude, $c.Point.Position.Longitude, $c.Accuracy)',
+  ].join('; ');
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 8500, windowsHide: true },
+    );
+    const parts = stdout.trim().split(',').map((s) => Number(s));
+    if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+      return {
+        lat: parts[0],
+        lng: parts[1],
+        ...(Number.isFinite(parts[2]) ? { accuracy: Math.round(parts[2]) } : {}),
+      };
+    }
+  } catch {
+    // Location service disabled or unavailable on this Windows machine.
+  }
+  return null;
 }
 
 export function registerIPC(): void {
@@ -67,6 +106,11 @@ export function registerIPC(): void {
   ipcMain.handle('app:platform', (event) => {
     if (!isTrustedSender(event)) return '';
     return process.platform;
+  });
+
+  ipcMain.handle('app:location', async (event) => {
+    if (!isTrustedSender(event)) return null;
+    return getWindowsLocation();
   });
 
   /**
