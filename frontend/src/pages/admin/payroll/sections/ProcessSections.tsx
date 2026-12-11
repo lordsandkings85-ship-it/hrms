@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, FileClock, BadgeIndianRupee, Send, Loader2, Lock, Calculator, FileText, Download } from 'lucide-react';
+import { CalendarClock, FileClock, BadgeIndianRupee, Send, Loader2, Lock, Calculator, FileText, Download, Search, X } from 'lucide-react';
 import JSZip from 'jszip';
 import { payrollApi, payrollApiExt } from '../../../../api/client';
 import { DataTable, Column } from '../../../../components/ui/DataTable';
@@ -15,26 +15,139 @@ export function AttendanceProcessSection() {
   const { month: m, year: y } = currentMonthYear();
   const [month, setMonth] = useState(m);
   const [year, setYear] = useState(y);
+  const [search, setSearch] = useState('');
   const { data, isLoading } = useQuery({
     queryKey: ['payroll-attendance-summary', month, year],
     queryFn: () => payrollApiExt.getAttendanceSummary(month, year),
   });
+
+  const rows = useMemo(() => {
+    const raw = Array.isArray(data) ? data : [];
+    const q = search.trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter((r: any) =>
+      `${r.firstName || ''} ${r.lastName || ''}`.toLowerCase().includes(q) ||
+      (r.employeeCode || '').toLowerCase().includes(q) ||
+      (r.department?.name || '').toLowerCase().includes(q),
+    );
+  }, [data, search]);
+
+  const stats = useMemo(() => {
+    const raw = Array.isArray(data) ? data : [];
+    let present = 0;
+    let absent = 0;
+    let lateLop = 0;
+    for (const r of raw) {
+      present += Number(r.present || 0);
+      absent += Number(r.absent || 0);
+      lateLop += Number(r.lateLop || 0);
+    }
+    return { count: raw.length, present, absent, lateLop };
+  }, [data]);
+
   const columns: Column<any>[] = [
-    { key: 'employeeCode', header: 'Employee', render: (r: any) => <span className="font-bold text-[var(--text-primary)]">{r.employeeCode || r.id}</span> },
-    { key: 'present', header: 'Present Days', render: (r: any) => <span className="font-semibold text-emerald-500">{r.present ?? 0}</span> },
-    { key: 'absent', header: 'Absent Days', render: (r: any) => <span className="font-semibold text-rose-500">{r.absent ?? 0}</span> },
-    { key: 'lop', header: 'LOP Days', render: (r: any) => <span className="font-semibold">{r.lop ?? 0}</span> },
-    { key: 'late', header: 'Late', render: (r: any) => (
-        <span className="text-amber-500 font-semibold">{r.late ?? 0}<span className="text-[var(--text-muted)]">/{r.maxLateAllowance ?? 6}</span></span>
-      ) },
-    { key: 'lateLop', header: 'Late → LOP', render: (r: any) => (
-        <span className={`${(r.lateLop ?? 0) > 0 ? 'text-rose-500' : 'text-[var(--text-muted)]'} font-semibold`}>{r.lateLop ?? 0}</span>
-      ) },
-    { key: 'totalDays', header: 'Working Days', render: (r: any) => <span className="text-[var(--text-muted)] text-xs">{r.totalDays ?? 0}</span> },
+    {
+      key: 'employee',
+      header: 'Employee',
+      render: (r: any) => (
+        <div>
+          <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+            {`${r.firstName || ''} ${r.lastName || ''}`.trim() || r.employeeCode || r.id}
+          </div>
+          <div className="text-[11px] font-mono opacity-75" style={{ color: 'var(--text-secondary)' }}>
+            {r.employeeCode || '—'}{r.department?.name ? ` · ${r.department.name}` : ''}
+          </div>
+        </div>
+      ),
+    },
+    { key: 'present', header: 'Present', render: (r: any) => <span className="font-semibold" style={{ color: 'var(--success-text, #059669)' }}>{r.present ?? 0}</span> },
+    { key: 'halfDay', header: 'Half Day', render: (r: any) => <span className="font-semibold opacity-85" style={{ color: 'var(--text-primary)' }}>{r.halfDay ?? 0}</span> },
+    { key: 'onLeave', header: 'Leave', render: (r: any) => <span className="font-semibold" style={{ color: 'var(--info-text, #2563EB)' }}>{r.onLeave ?? 0}</span> },
+    { key: 'absent', header: 'Absent', render: (r: any) => <span className="font-semibold" style={{ color: 'var(--danger-text, #DC2626)' }}>{r.absent ?? 0}</span> },
+    {
+      key: 'late',
+      header: 'Late',
+      render: (r: any) => (
+        <span className="font-semibold" style={{ color: 'var(--warning-text, #D97706)' }}>
+          {r.late ?? 0}
+          <span className="opacity-65" style={{ color: 'var(--text-secondary)' }}>/{r.maxLateAllowance ?? 6}</span>
+        </span>
+      ),
+    },
+    {
+      key: 'lateLop',
+      header: 'Late → LOP',
+      render: (r: any) => (
+        <span
+          className="font-semibold"
+          style={{ color: (r.lateLop ?? 0) > 0 ? 'var(--danger-text, #DC2626)' : 'var(--text-secondary)' }}
+        >
+          {r.lateLop ?? 0}
+        </span>
+      ),
+    },
+    { key: 'totalDays', header: 'Working Days', render: (r: any) => <span className="text-xs font-mono opacity-80" style={{ color: 'var(--text-secondary)' }}>{r.totalDays ?? 0}</span> },
   ];
+
   return (
-    <SectionCard title="Attendance Process" icon={CalendarClock} right={<MonthYearControls month={month} year={year} onMonth={setMonth} onYear={setYear} />}>
-      <DataTable columns={columns} data={data ?? []} loading={isLoading} keyField="employeeId" emptyTitle="No attendance data" emptyMessage="Attendance summary will appear once the month is processed." />
+    <SectionCard
+      title="Attendance Process"
+      icon={CalendarClock}
+      right={
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="relative">
+            <Search size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" style={{ color: 'var(--text-secondary)' }} />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter employees…"
+              className="pl-8 pr-7 py-2 rounded-xl border text-xs w-52 focus:outline-none"
+              style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 opacity-70 hover:opacity-100 cursor-pointer"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          <MonthYearControls month={month} year={year} onMonth={setMonth} onYear={setYear} />
+        </div>
+      }
+    >
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+        <div className="rounded-xl border px-3.5 py-2.5" style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}>
+          <div className="text-[10px] font-bold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>Active Staff</div>
+          <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--text-primary)' }}>{stats.count}</div>
+        </div>
+        <div className="rounded-xl border px-3.5 py-2.5" style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}>
+          <div className="text-[10px] font-bold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>Present Days</div>
+          <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--success-text, #059669)' }}>{stats.present}</div>
+        </div>
+        <div className="rounded-xl border px-3.5 py-2.5" style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}>
+          <div className="text-[10px] font-bold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>Absent Days</div>
+          <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--danger-text, #DC2626)' }}>{stats.absent}</div>
+        </div>
+        <div className="rounded-xl border px-3.5 py-2.5" style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}>
+          <div className="text-[10px] font-bold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>Late → LOP Days</div>
+          <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--warning-text, #D97706)' }}>{stats.lateLop}</div>
+        </div>
+      </div>
+
+      <DataTable
+        columns={columns}
+        data={rows}
+        loading={isLoading}
+        keyField="id"
+        emptyTitle="No attendance data"
+        emptyMessage="Attendance summary will appear once employees log attendance for this month."
+      />
     </SectionCard>
   );
 }
@@ -54,7 +167,17 @@ export function RunPayrollSection() {
   const [year, setYear] = useState(y);
   const [regime, setRegime] = useState('old');
   const employees = useEmployeeList();
+  const [empSearch, setEmpSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const filteredEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((e: any) =>
+      `${e.firstName || ''} ${e.lastName || ''}`.toLowerCase().includes(q) ||
+      (e.employeeCode || '').toLowerCase().includes(q) ||
+      (e.department?.name || '').toLowerCase().includes(q),
+    );
+  }, [employees, empSearch]);
   const queryClient = useQueryClient();
   const { success, error } = useToast();
   const runMutation = useMutation({
@@ -117,7 +240,8 @@ export function RunPayrollSection() {
           <button
             onClick={() => runMutation.mutate(selectedIds.length ? selectedIds : undefined)}
             disabled={runMutation.isPending}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-500 text-white rounded-xl hover:bg-indigo-600 text-xs font-bold uppercase tracking-wider shadow-sm disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider shadow-sm cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+            style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
           >
             {runMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <FileClock size={14} />} Run Payroll{selectedIds.length ? ` (${selectedIds.length})` : ''}
           </button>
@@ -150,12 +274,31 @@ export function RunPayrollSection() {
             />
             <span className="font-bold text-[var(--text-primary)]">Select all ({employees.length})</span>
           </label>
-          <button
-            onClick={() => setSelectedIds(selectedIds.length ? [] : employees.map((x: any) => x.id))}
-            className="text-xs font-bold uppercase tracking-wider text-indigo-500 hover:text-indigo-700"
-          >
-            {selectedIds.length ? 'Clear all' : 'All'}
-          </button>
+          <div className="flex items-center gap-3">
+            <div className="relative">
+              <Search size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" style={{ color: 'var(--text-secondary)' }} />
+              <input
+                type="text"
+                value={empSearch}
+                onChange={(e) => setEmpSearch(e.target.value)}
+                placeholder="Search employees…"
+                className="pl-8 pr-7 py-1.5 rounded-xl border text-xs w-52 focus:outline-none"
+                style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              />
+              {empSearch && (
+                <button type="button" onClick={() => setEmpSearch('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 opacity-70 hover:opacity-100 cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <button
+              onClick={() => setSelectedIds(selectedIds.length ? [] : employees.map((x: any) => x.id))}
+              className="text-xs font-bold uppercase tracking-wider cursor-pointer"
+              style={{ color: 'var(--action-primary)' }}
+            >
+              {selectedIds.length ? 'Clear all' : 'Select All'}
+            </button>
+          </div>
         </div>
         <div className="max-h-[420px] overflow-y-auto rounded-xl border border-[var(--border)]">
           <table className="data-table w-full">
@@ -168,7 +311,7 @@ export function RunPayrollSection() {
               </tr>
             </thead>
             <tbody>
-              {employees.map((e: any) => {
+              {filteredEmployees.map((e: any) => {
                 const checked = selectedIds.includes(e.id);
                 return (
                   <tr
@@ -193,9 +336,9 @@ export function RunPayrollSection() {
                   </tr>
                 );
               })}
-              {employees.length === 0 && (
+              {filteredEmployees.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="py-12 text-center text-sm text-[var(--text-muted)]">No active employees available to run payroll for.</td>
+                  <td colSpan={4} className="py-12 text-center text-sm text-[var(--text-muted)]">No matching active employees available.</td>
                 </tr>
               )}
             </tbody>
@@ -328,7 +471,8 @@ export function ProcessedSection() {
   const columns: Column<any>[] = [
     { key: 'label', header: 'Period', render: (r: any) => <span className="font-bold text-[var(--text-primary)]">{MONTHS[(r.month || 1) - 1]} {r.year}</span> },
     { key: 'status', header: 'Status', render: (r: any) => <CycleStatusBadge status={r.status} /> },
-    { key: 'count', header: 'Employees', render: (r: any) => <span className="text-[var(--text-muted)] text-xs">{r.payslipCount ?? r.count ?? 0}</span> },
+    { key: 'count', header: 'Employees', render: (r: any) => <span className="text-[var(--text-muted)] text-xs font-mono font-semibold">{r.payslipCount ?? r._count?.payslips ?? r.count ?? 0}</span> },
+    { key: 'gross', header: 'Gross Pay', render: (r: any) => <span className="font-mono font-semibold text-[var(--text-primary)]">{fmtINR(r.grossPayTotal)}</span> },
     { key: 'net', header: 'Net Pay', render: (r: any) => <span className="font-mono font-bold text-emerald-500">{fmtINR(r.netPayTotal ?? r.netPay)}</span> },
     {
       key: 'actions', header: '', render: (r: any) => (
@@ -444,20 +588,21 @@ export function SendPayslipsSection() {
   const columns: Column<any>[] = [
     { key: 'label', header: 'Period', render: (r: any) => <span className="font-bold text-[var(--text-primary)]">{MONTHS[(r.month || 1) - 1]} {r.year}</span> },
     { key: 'status', header: 'Status', render: (r: any) => <CycleStatusBadge status={r.status} /> },
-    { key: 'count', header: 'Payslips', render: (r: any) => <span className="text-[var(--text-muted)] text-xs">{r.payslipCount ?? r.count ?? 0}</span> },
+    { key: 'count', header: 'Payslips', render: (r: any) => <span className="text-[var(--text-muted)] text-xs font-mono font-semibold">{r.payslipCount ?? r._count?.payslips ?? r.count ?? 0}</span> },
     {
       key: 'actions', header: '', render: (r: any) => (
         <div className="flex items-center gap-2">
           <button
             onClick={() => setPickCycle(r)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs font-bold text-[var(--text-muted)] hover:text-indigo-500 hover:border-indigo-500/30"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             <Download size={12} /> Select & Download
           </button>
           <button
             onClick={() => sendMutation.mutate(r.id)}
             disabled={sendMutation.isPending}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 text-white text-xs font-bold hover:bg-indigo-600 disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+            style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
           >
             {sendMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Send Payslips
           </button>

@@ -224,7 +224,8 @@ export function StructureSection({ initialEmployeeId }: { initialEmployeeId?: st
             <button
               onClick={() => updateMutation.mutate()}
               disabled={updateMutation.isPending}
-              className="flex items-center gap-2 px-4 py-2.5 bg-indigo-500 text-white rounded-xl hover:bg-indigo-600 text-xs font-bold uppercase tracking-wider disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+              style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
             >
               {updateMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : null} Save Structure
             </button>
@@ -248,7 +249,18 @@ export function HistorySection() {
   });
   const columns: Column<any>[] = [
     { key: 'date', header: 'Revision Date', render: (r: any) => <span className="font-semibold text-[var(--text-primary)]">{fmtDate(r.createdAt || r.effectiveFrom || r.date)}</span> },
-    { key: 'ctc', header: 'New CTC', render: (r: any) => <span className="font-mono font-bold text-emerald-500">{fmtINR(r.newCtc ?? r.ctc ?? r.salary)}</span> },
+    {
+      key: 'ctc',
+      header: 'New CTC',
+      render: (r: any) => {
+        const val = r.newCtc ?? r.newSalary ?? r.ctc ?? r.salary;
+        return (
+          <span className="font-mono font-bold text-emerald-500">
+            {val != null ? fmtINR(val) : '—'}
+          </span>
+        );
+      },
+    },
     { key: 'reason', header: 'Reason', render: (r: any) => <span className="text-[var(--text-muted)] text-xs">{r.reason || r.type || '—'}</span> },
   ];
   return (

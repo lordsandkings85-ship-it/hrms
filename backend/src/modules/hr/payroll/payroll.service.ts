@@ -150,10 +150,30 @@ export class PayrollService {
 
   async listCycles(companyId: string, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
-    return this.prisma.payrollCycle.findMany({
+    const cycles = await this.prisma.payrollCycle.findMany({
       where: groupWide ? {} : { companyId },
       include: { _count: { select: { payslips: true } } },
       orderBy: [{ year: 'desc' }, { month: 'desc' }],
+    });
+    if (!cycles.length || !(this.prisma as any).payslip?.groupBy) return cycles;
+
+    const cycleIds = cycles.map((c) => c.id);
+    const aggs = await this.prisma.payslip.groupBy({
+      by: ['payrollCycleId'],
+      where: { payrollCycleId: { in: cycleIds } },
+      _sum: { netPay: true, grossPay: true },
+      _count: { _all: true },
+    });
+    const byCycle = new Map(aggs.map((a) => [a.payrollCycleId, a]));
+
+    return cycles.map((c) => {
+      const agg = byCycle.get(c.id);
+      return {
+        ...c,
+        payslipCount: agg?._count?._all ?? c._count?.payslips ?? 0,
+        netPayTotal: Number(agg?._sum?.netPay ?? 0),
+        grossPayTotal: Number(agg?._sum?.grossPay ?? 0),
+      };
     });
   }
 

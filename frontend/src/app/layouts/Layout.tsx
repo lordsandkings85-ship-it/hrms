@@ -677,15 +677,20 @@ function NestedSubItem({
 }
 
 function isRouteMatchForItem(item: NavItem, pathname: string): boolean {
-  if (item.to === '/attendance' && pathname.startsWith('/attendance/work-reports')) {
-    return false;
+  if (item.to === '/attendance/work-reports') {
+    return pathname.startsWith('/attendance/work-reports');
   }
-  if (item.to && pathname.startsWith(item.to)) return true;
-  return !!item.children?.some((child) => {
-    if (!child.to) return child.children?.some((c) => pathname === c.to) ?? false;
-    const [childPath] = child.to.split('?');
-    return pathname === childPath;
-  });
+  if (item.children && item.children.length > 0) {
+    if (item.to && pathname === item.to) return true;
+    return item.children.some((child) => {
+      if (child.to) {
+        const [childPath] = child.to.split('?');
+        if (pathname === childPath) return true;
+      }
+      return child.children?.some((c) => pathname === c.to.split('?')[0]) ?? false;
+    });
+  }
+  return !!item.to && pathname.startsWith(item.to);
 }
 
 function isChildLinkActive(to: string | undefined, location: { pathname: string; search: string }): boolean {
@@ -1005,6 +1010,13 @@ export default function Layout() {
   useEffect(() => {
     if (location.pathname.startsWith('/attendance/work-reports')) {
       setOpenTopItem('Daily Work Reports');
+      return;
+    }
+    if (location.pathname.startsWith('/payroll')) {
+      const salaryGroup = baseNavGroups
+        .flatMap((g) => g.items)
+        .find((item) => item.label !== 'Employees' && item.children?.length && isRouteMatchForItem(item, location.pathname));
+      if (salaryGroup) setOpenTopItem(salaryGroup.label);
     }
   }, [location.pathname]);
 
