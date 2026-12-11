@@ -1,73 +1,118 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { Filter, Calendar, Trash2, KeyRound, RotateCcw, UserCheck, UserX, ChevronDown } from 'lucide-react';
+import {
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  FileText,
+  KeyRound,
+  MoreVertical,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+  UserX,
+  X,
+} from 'lucide-react';
 import { jsPDF } from 'jspdf';
-import { employeesApi } from '../../../api/client';
-import { LoginStatus } from '../../../api/client';
+import { employeesApi, type LoginStatus } from '../../../api/client';
 import AddEmployeeModal from '../../../features/employee/AddEmployeeModal';
 import CreateLoginModal from '../../../components/CreateLoginModal';
 import ResetPasswordModal from '../../../components/ResetPasswordModal';
 import { Modal } from '../../../components/ui/Modal';
+import { Spinner } from '../../../components/ui/Spinner';
+import { EmptyState } from '../../../components/ui/EmptyState';
 import { useToast } from '../../../components/ui/ToastProvider';
 import { downloadHtmlDoc } from '../../../utils/htmlDoc';
+import { fmtDateShort, fmtDateTime } from '../../../utils/formatDate';
 
-const EXPORT_HEADERS = ['Employee ID', 'Employee Name', 'State', 'Branch', 'Department', 'Category', 'Designation', 'Joining Date', 'Status'];
+type StatusTab = 'All' | 'active' | 'ex-employee';
+
+const EXPORT_HEADERS = [
+  'Employee ID',
+  'Employee Name',
+  'Company',
+  'Branch',
+  'Department',
+  'Designation',
+  'Joining Date',
+  'Status',
+];
 
 function exportRows(items: any[]) {
-  return items.map(emp => [
+  return items.map((emp) => [
     emp.employeeCode || emp.id,
-    `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || '-',
-    emp.state || '-',
-    emp.branch?.name || '-',
-    emp.department?.name || '-',
-    emp.category || '-',
-    emp.designation?.title || '-',
-    emp.joiningDate ? new Date(emp.joiningDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '-',
-    emp.status || '-',
+    `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || '—',
+    emp.company?.displayName || emp.company?.name || '—',
+    emp.branch?.name || '—',
+    emp.department?.name || '—',
+    emp.designation?.title || '—',
+    emp.joiningDate ? fmtDateShort(emp.joiningDate) : '—',
+    emp.status || 'active',
   ]);
 }
 
 function exportTableHtml(headers: string[], rows: any[][]): string {
-  const esc = (v: any) => String(v ?? '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
-  const head = headers.map(h => `<th>${esc(h)}</th>`).join('');
-  const body = rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+  const esc = (v: any) =>
+    String(v ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
+  const head = headers.map((h) => `<th>${esc(h)}</th>`).join('');
+  const body = rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
   return `<table>${head ? `<thead><tr>${head}</tr></thead>` : ''}<tbody>${body}</tbody></table>`;
 }
 
 function exportToWord(items: any[], toastError: (title: string) => void) {
-  if (!items || items.length === 0) { toastError('No employees to export.'); return; }
+  if (!items || items.length === 0) {
+    toastError('No employees to export.');
+    return;
+  }
   downloadHtmlDoc('Employees_List.doc', exportTableHtml(EXPORT_HEADERS, exportRows(items)));
 }
 
 function exportToExcel(items: any[], toastError: (title: string) => void) {
-  if (!items || items.length === 0) { toastError('No employees to export.'); return; }
+  if (!items || items.length === 0) {
+    toastError('No employees to export.');
+    return;
+  }
   downloadHtmlDoc('Employees_List.xls', exportTableHtml(EXPORT_HEADERS, exportRows(items)), 'application/vnd.ms-excel');
 }
 
 function exportToPDF(items: any[], toastError: (title: string) => void) {
-  if (!items || items.length === 0) { toastError('No employees to export.'); return; }
+  if (!items || items.length === 0) {
+    toastError('No employees to export.');
+    return;
+  }
   const doc = new jsPDF('l', 'mm', 'a4');
   const pageWidth = 297;
   const left = 10;
   const rowH = 7;
   const colW = (pageWidth - 20) / EXPORT_HEADERS.length;
 
-  doc.setFillColor(238, 87, 64);
+  doc.setFillColor(18, 42, 23);
   doc.rect(0, 0, pageWidth, 12, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
-  doc.text('EMPLOYEES LIST', pageWidth / 2, 8, { align: 'center' });
+  doc.text('WORKORA HRMS — EMPLOYEES DIRECTORY', pageWidth / 2, 7.5, { align: 'center' });
   doc.setFontSize(6);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${items.length} employees | Generated ${new Date().toLocaleDateString('en-IN')}`, pageWidth / 2, 10.5, { align: 'center' });
+  doc.text(`${items.length} employees | Generated ${new Date().toLocaleDateString('en-IN')}`, pageWidth / 2, 10.5, {
+    align: 'center',
+  });
 
   let y = 18;
   doc.setFontSize(6);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(100, 116, 139);
-  doc.setFillColor(248, 250, 252);
+  doc.setTextColor(71, 85, 105);
+  doc.setFillColor(241, 245, 249);
   EXPORT_HEADERS.forEach((h, i) => {
     doc.rect(left + i * colW, y - 3.5, colW, rowH, 'F');
     doc.text(h, left + i * colW + 1.5, y);
@@ -86,48 +131,73 @@ function exportToPDF(items: any[], toastError: (title: string) => void) {
       doc.setFillColor(248, 250, 252);
       doc.rect(left, y - 3.5, pageWidth - 20, rowH, 'F');
     }
-    row.forEach((cell, i) => doc.text(String(cell), left + i * colW + 1.5, y));
+    row.forEach((cell, i) => doc.text(String(cell).slice(0, 28), left + i * colW + 1.5, y));
     y += rowH;
   });
 
   doc.setFontSize(6);
   doc.setTextColor(148, 163, 184);
   doc.setFont('helvetica', 'italic');
-  doc.text('This is a computer-generated export from the HRMS.', left, 290);
+  doc.text('Computer-generated export from Workora HRMS.', left, 290);
 
   doc.save('Employees_List.pdf');
+}
+
+function formatEmpStatus(status?: string | null): {
+  label: string;
+  bg: string;
+  color: string;
+  border: string;
+} {
+  const s = (status || 'active').toLowerCase();
+  if (s === 'active') {
+    return {
+      label: 'Active',
+      bg: 'var(--success-bg, rgba(5,150,105,0.1))',
+      color: 'var(--success-text, #059669)',
+      border: 'var(--success-border, rgba(5,150,105,0.22))',
+    };
+  }
+  if (s === 'ex-employee') {
+    return {
+      label: 'Ex-Employee',
+      bg: 'var(--warning-bg, rgba(217,119,6,0.1))',
+      color: 'var(--warning-text, #D97706)',
+      border: 'var(--warning-border, rgba(217,119,6,0.24))',
+    };
+  }
+  return {
+    label: s.charAt(0).toUpperCase() + s.slice(1),
+    bg: 'var(--danger-bg, rgba(220,38,38,0.1))',
+    color: 'var(--danger-text, #DC2626)',
+    border: 'var(--danger-border, rgba(220,38,38,0.22))',
+  };
 }
 
 export default function EmployeesPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const pathParts = location.pathname.split('/');
-  const action = pathParts.length > 2 ? pathParts[2] : 'list'; // add, transfer, promotion, resignation, exit, etc.
+  const action = pathParts.length > 2 ? pathParts[2] : 'list';
 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [statusTab, setStatusTab] = useState<StatusTab>('All');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [branchFilter, setBranchFilter] = useState('');
+  const [loginFilter, setLoginFilter] = useState<'all' | 'active' | 'inactive' | 'none'>('all');
+  const [showFilters, setShowFilters] = useState(false);
   const [page, setPage] = useState(1);
   const [isModalOpen, setIsModalOpen] = useState(false);
+
+  const [createLoginFor, setCreateLoginFor] = useState<{ id: string; name: string; email: string } | null>(null);
+  const [resetPasswordFor, setResetPasswordFor] = useState<{ id: string; name: string; email: string } | null>(null);
+  const [confirmDeleteEmp, setConfirmDeleteEmp] = useState<{ id: string; name: string; code: string } | null>(null);
+  const [openActionMenu, setOpenActionMenu] = useState<string | null>(null);
+
   const queryClient = useQueryClient();
   const { error: toastError, success: toastSuccess } = useToast();
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
-
-  // Column Filter States matching screenshot
-  const [filterCode, setFilterCode] = useState('');
-  const [filterName, setFilterName] = useState('');
-  const [filterState, setFilterState] = useState('');
-  const [filterBranch, setFilterBranch] = useState('');
-  const [filterDept, setFilterDept] = useState('');
-  const [filterSubDept, setFilterSubDept] = useState('');
-  const [filterCat, setFilterCat] = useState('');
-  const [filterSubCat, setFilterSubCat] = useState('');
-  const [filterGrade, setFilterGrade] = useState('');
-  const [filterDesig, setFilterDesig] = useState('');
-  const [filterDate, setFilterDate] = useState('');
-  const [filterStatus, setFilterStatus] = useState('All');
-  const [createLoginFor, setCreateLoginFor] = useState<{ id: string; name: string; email: string } | null>(null);
-  const [resetPasswordFor, setResetPasswordFor] = useState<{ id: string; name: string; email: string } | null>(null);
-  const [openActionMenu, setOpenActionMenu] = useState<string | null>(null);
 
   useEffect(() => {
     if (action === 'add' && !isModalOpen) {
@@ -145,13 +215,23 @@ export default function EmployeesPage() {
 
   useEffect(() => {
     clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => { setDebouncedSearch(search); setPage(1); }, 300);
+    debounceRef.current = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 300);
     return () => clearTimeout(debounceRef.current);
   }, [search]);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['employees', debouncedSearch, page],
-    queryFn: () => employeesApi.list({ search: debouncedSearch, page, includeExEmployees: true }),
+    queryKey: ['employees', debouncedSearch, page, statusTab],
+    queryFn: () =>
+      employeesApi.list({
+        search: debouncedSearch || undefined,
+        page,
+        pageSize: 50,
+        status: statusTab !== 'All' ? statusTab : undefined,
+        includeExEmployees: statusTab === 'All',
+      }),
   });
 
   const { data: loginStatuses } = useQuery({
@@ -166,15 +246,20 @@ export default function EmployeesPage() {
 
   const remove = useMutation({
     mutationFn: (id: string) => employeesApi.remove(id),
-    onSuccess: () => { toastSuccess('Employee deleted'); queryClient.invalidateQueries({ queryKey: ['employees'] }); },
+    onSuccess: () => {
+      toastSuccess('Employee deleted');
+      setConfirmDeleteEmp(null);
+      queryClient.invalidateQueries({ queryKey: ['employees'] });
+      queryClient.invalidateQueries({ queryKey: ['login-status'] });
+    },
     onError: (e: any) => toastError(e.message || 'Failed to delete employee'),
   });
 
   const toggleLogin = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => employeesApi.toggleLogin(id, active),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ['login-status'] });
-      toastSuccess('Login status updated');
+      toastSuccess(vars.active ? 'Login activated' : 'Login deactivated');
     },
     onError: (e: any) => toastError(e.message || 'Failed to update login status'),
   });
@@ -183,35 +268,72 @@ export default function EmployeesPage() {
     setIsModalOpen(false);
     if (action === 'add') navigate('/employees');
     queryClient.invalidateQueries({ queryKey: ['employees'] });
+    queryClient.invalidateQueries({ queryKey: ['login-status'] });
   }
 
-  // Filtered employees list
-  const filteredEmployees = useMemo(() => {
-    if (!data?.items) return [];
-    return data.items.filter((emp: any) => {
-      const codeStr = (emp.employeeCode || emp.id || '').toLowerCase();
-      const nameStr = (`${emp.firstName} ${emp.lastName}`).toLowerCase();
-      const stateStr = (emp.state || 'Tamil Nadu').toLowerCase();
-      const branchStr = (emp.branch?.name || 'Chennai').toLowerCase();
-      const deptStr = (emp.department?.name || 'IT Department').toLowerCase();
-      const catStr = (emp.category || 'Staff').toLowerCase();
-      const desigStr = (emp.designation?.title || 'Team Leader').toLowerCase();
-      const statusStr = (emp.status || 'Active').toLowerCase();
+  const departmentOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const emp of data?.items ?? []) {
+      if (emp.department?.name) names.add(emp.department.name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [data?.items]);
 
-      if (filterCode && !codeStr.includes(filterCode.toLowerCase())) return false;
-      if (filterName && !nameStr.includes(filterName.toLowerCase())) return false;
-      if (filterState && !stateStr.includes(filterState.toLowerCase())) return false;
-      if (filterBranch && !branchStr.includes(filterBranch.toLowerCase())) return false;
-      if (filterDept && !deptStr.includes(filterDept.toLowerCase())) return false;
-      if (filterCat && !catStr.includes(filterCat.toLowerCase())) return false;
-      if (filterDesig && !desigStr.includes(filterDesig.toLowerCase())) return false;
-      if (filterStatus !== 'All' && statusStr !== filterStatus.toLowerCase()) return false;
+  const branchOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const emp of data?.items ?? []) {
+      if (emp.branch?.name) names.add(emp.branch.name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [data?.items]);
+
+  const filteredEmployees = useMemo(() => {
+    const items = data?.items ?? [];
+    return items.filter((emp: any) => {
+      if (departmentFilter && emp.department?.name !== departmentFilter) return false;
+      if (branchFilter && emp.branch?.name !== branchFilter) return false;
+      if (loginFilter !== 'all') {
+        const info = loginMap.get(emp.id);
+        if (loginFilter === 'none' && info?.hasLogin) return false;
+        if (loginFilter === 'active' && (!info?.hasLogin || !info.isActive)) return false;
+        if (loginFilter === 'inactive' && (!info?.hasLogin || info.isActive)) return false;
+      }
       return true;
     });
-  }, [data, filterCode, filterName, filterState, filterBranch, filterDept, filterCat, filterDesig, filterStatus]);
+  }, [data?.items, departmentFilter, branchFilter, loginFilter, loginMap]);
+
+  const summary = useMemo(() => {
+    const items = data?.items ?? [];
+    let activeCount = 0;
+    let exCount = 0;
+    for (const emp of items) {
+      if ((emp.status || 'active').toLowerCase() === 'ex-employee') exCount++;
+      else if ((emp.status || 'active').toLowerCase() === 'active') activeCount++;
+    }
+    const activeLogins = (loginStatuses ?? []).filter((l) => l.hasLogin && l.isActive).length;
+    return {
+      totalInView: data?.total ?? items.length,
+      activeCount,
+      exCount,
+      activeLogins,
+    };
+  }, [data?.items, data?.total, loginStatuses]);
+
+  const hasFilters = Boolean(search.trim() || statusTab !== 'All' || departmentFilter || branchFilter || loginFilter !== 'all');
+  const totalPages = Math.max(1, data?.totalPages ?? 1);
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setStatusTab('All');
+    setDepartmentFilter('');
+    setBranchFilter('');
+    setLoginFilter('all');
+    setPage(1);
+  };
 
   return (
-    <div className="page-container max-w-full space-y-4 font-sans text-xs">
+    <div className="page-container max-w-[1600px] space-y-5">
       {isModalOpen && (
         <Modal open={isModalOpen} onClose={handleModalClose} title="Add New Employee" size="lg">
           <AddEmployeeModal onClose={handleModalClose} />
@@ -240,426 +362,796 @@ export default function EmployeesPage() {
         </Modal>
       )}
 
+      {confirmDeleteEmp && (
+        <Modal open={!!confirmDeleteEmp} onClose={() => setConfirmDeleteEmp(null)} title="Delete Employee">
+          <div className="space-y-4 text-xs">
+            <p className="leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              Are you sure you want to permanently delete{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>
+                {confirmDeleteEmp.name} ({confirmDeleteEmp.code})
+              </strong>
+              ? This removes their profile, attendance logs, and linked login account.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteEmp(null)}
+                className="px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
+                style={{
+                  background: 'var(--surface-alt)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate(confirmDeleteEmp.id)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer text-white disabled:opacity-50"
+                style={{ background: 'var(--danger, #DC2626)' }}
+              >
+                {remove.isPending ? 'Deleting…' : 'Delete Employee'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {(action === 'list' || action === 'add') && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-3 shadow-xs">
-          
-          {/* Top Banner Header matching screenshot */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-            <h1 className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-              Employees List Form
-            </h1>
+        <>
+          {/* Header & KPI Card */}
+          <div
+            className="rounded-2xl border p-5 sm:p-6 shadow-sm"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-4 min-w-0">
+                <div
+                  className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border"
+                  style={{
+                    background: 'var(--surface-alt)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--action-primary)',
+                  }}
+                >
+                  <Users size={22} aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                    All Employees
+                  </h1>
+                  <p className="text-xs sm:text-sm mt-1 opacity-80" style={{ color: 'var(--text-secondary)' }}>
+                    Manage staff profiles, login access, and ex-employee records across your organization.
+                  </p>
+                </div>
+              </div>
 
-            <div className="flex items-center gap-2">
-              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                  style={{
+                    background: 'var(--action-primary)',
+                    color: 'var(--action-primary-text)',
+                  }}
+                >
+                  <UserPlus size={14} aria-hidden="true" />
+                  Add Employee
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/employees/import')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors hover:opacity-90"
+                  style={{
+                    background: 'var(--surface-alt)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <Upload size={14} aria-hidden="true" />
+                  Import
+                </button>
+
+                <div
+                  className="flex items-center gap-1 pl-2 ml-1 border-l"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  <button
+                    type="button"
+                    title="Export to Word"
+                    aria-label="Export to Word"
+                    onClick={() => exportToWord(filteredEmployees, toastError)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors hover:opacity-85"
+                    style={{
+                      background: 'var(--info-bg, rgba(37,99,235,0.1))',
+                      borderColor: 'var(--info-border, rgba(37,99,235,0.22))',
+                      color: 'var(--info-text, #2563EB)',
+                    }}
+                  >
+                    <FileText size={13} aria-hidden="true" />
+                    <span className="hidden sm:inline">Word</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Export to Excel"
+                    aria-label="Export to Excel"
+                    onClick={() => exportToExcel(filteredEmployees, toastError)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors hover:opacity-85"
+                    style={{
+                      background: 'var(--success-bg, rgba(5,150,105,0.1))',
+                      borderColor: 'var(--success-border, rgba(5,150,105,0.22))',
+                      color: 'var(--success-text, #059669)',
+                    }}
+                  >
+                    <FileSpreadsheet size={13} aria-hidden="true" />
+                    <span className="hidden sm:inline">Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Export to PDF"
+                    aria-label="Export to PDF"
+                    onClick={() => exportToPDF(filteredEmployees, toastError)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors hover:opacity-85"
+                    style={{
+                      background: 'var(--danger-bg, rgba(220,38,38,0.1))',
+                      borderColor: 'var(--danger-border, rgba(220,38,38,0.22))',
+                      color: 'var(--danger-text, #DC2626)',
+                    }}
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    <span className="hidden sm:inline">PDF</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
               <button
-                onClick={() => setIsModalOpen(true)}
-                className="bg-[#00a8cc] hover:bg-[#008dae] text-white font-semibold px-4 py-1.5 rounded text-xs transition-colors shadow-xs"
+                type="button"
+                onClick={() => {
+                  setStatusTab('All');
+                  setPage(1);
+                }}
+                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-colors"
+                style={{
+                  background: statusTab === 'All' ? 'var(--surface-active)' : 'var(--surface-alt)',
+                  borderColor: statusTab === 'All' ? 'var(--border-strong)' : 'var(--border)',
+                }}
               >
-                Add New
-              </button>
-              <button
-                onClick={() => navigate('/employees/import')}
-                className="bg-[#00a8cc] hover:bg-[#008dae] text-white font-semibold px-4 py-1.5 rounded text-xs transition-colors shadow-xs"
-              >
-                Import Employees
+                <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                  Total Employees
+                </div>
+                <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                  {summary.totalInView}
+                </div>
               </button>
 
-              {/* Export File Format Icons */}
-              <div className="flex items-center gap-1 ml-2 border-l border-slate-200 dark:border-slate-700 pl-2">
-                <button
-                  title="Export to Word"
-                  onClick={() => exportToWord(filteredEmployees, toastError)}
-                  className="w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center font-bold text-[10px] shadow-xs cursor-pointer"
-                >
-                  W
-                </button>
-                <button
-                  title="Export to Excel"
-                  onClick={() => exportToExcel(filteredEmployees, toastError)}
-                  className="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center font-bold text-[10px] shadow-xs cursor-pointer"
-                >
-                  X
-                </button>
-                <button
-                  title="Export to PDF"
-                  onClick={() => exportToPDF(filteredEmployees, toastError)}
-                  className="w-7 h-7 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center font-bold text-[10px] shadow-xs cursor-pointer"
-                >
-                  PDF
-                </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusTab('active');
+                  setPage(1);
+                }}
+                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-colors"
+                style={{
+                  background: statusTab === 'active' ? 'var(--surface-active)' : 'var(--surface-alt)',
+                  borderColor: statusTab === 'active' ? 'var(--border-strong)' : 'var(--border)',
+                }}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                  Active Staff
+                </div>
+                <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--success-text, #059669)' }}>
+                  {statusTab === 'All' ? summary.activeCount : statusTab === 'active' ? summary.totalInView : '—'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusTab('ex-employee');
+                  setPage(1);
+                }}
+                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-colors"
+                style={{
+                  background: statusTab === 'ex-employee' ? 'var(--surface-active)' : 'var(--surface-alt)',
+                  borderColor: statusTab === 'ex-employee' ? 'var(--border-strong)' : 'var(--border)',
+                }}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                  Ex-Employees
+                </div>
+                <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--warning-text, #D97706)' }}>
+                  {statusTab === 'All' ? summary.exCount : statusTab === 'ex-employee' ? summary.totalInView : '—'}
+                </div>
+              </button>
+
+              <div
+                className="rounded-xl px-3.5 py-2.5 border"
+                style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                  Active Logins
+                </div>
+                <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--action-primary)' }}>
+                  {summary.activeLogins}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Table Container with Light Cyan Blue Header Banner */}
-          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded">
-            <table className="w-full text-left border-collapse text-[11px]">
-              
-              {/* Table Column Titles Header Row */}
-              <thead>
-                <tr className="bg-[#009bde] text-white font-semibold text-[11px]">
-                  <th className="p-2 border-r border-sky-400 min-w-[100px]">Employee ID</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[130px]">Employee Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[100px]">State Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[110px]">Branch Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[120px]">Department Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[110px]">Sub Department Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[100px]">Category Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[110px]">SubCategory Name</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[90px]">Grade/Cadre</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[130px]">Designation</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[110px]">Date of Joining</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[90px]">Status</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[100px]">Login Status</th>
-                  <th className="p-2 border-r border-sky-400 min-w-[100px]">Last Login</th>
-                  <th className="p-2 min-w-[70px]">Actions</th>
-                </tr>
-
-                {/* Filter Inputs Row matching screenshot */}
-                <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterCode}
-                        onChange={(e) => setFilterCode(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterName}
-                        onChange={(e) => setFilterName(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterState}
-                        onChange={(e) => setFilterState(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterBranch}
-                        onChange={(e) => setFilterBranch(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterDept}
-                        onChange={(e) => setFilterDept(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterSubDept}
-                        onChange={(e) => setFilterSubDept(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterCat}
-                        onChange={(e) => setFilterCat(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterSubCat}
-                        onChange={(e) => setFilterSubCat(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterGrade}
-                        onChange={(e) => setFilterGrade(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        value={filterDesig}
-                        onChange={(e) => setFilterDesig(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-1 py-0.5 rounded">
-                      <input
-                        type="text"
-                        placeholder=""
-                        value={filterDate}
-                        onChange={(e) => setFilterDate(e.target.value)}
-                        className="w-full bg-transparent text-[10px] focus:outline-none"
-                      />
-                      <Calendar size={10} className="text-slate-400 shrink-0" />
-                      <Filter size={10} className="text-slate-400 shrink-0" />
-                    </div>
-                  </td>
-                  <td className="p-1">
-                    <select
-                      value={filterStatus}
-                      onChange={(e) => setFilterStatus(e.target.value)}
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[10px] px-1 py-0.5 rounded focus:outline-none"
+          {/* Search & Filter Toolbar */}
+          <div
+            className="rounded-2xl border p-3.5 shadow-sm space-y-3"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div role="tablist" aria-label="Filter employees by employment status" className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { key: 'All', label: 'All Employees' },
+                    { key: 'active', label: 'Active' },
+                    { key: 'ex-employee', label: 'Ex-Employees' },
+                  ] as const
+                ).map((t) => {
+                  const active = statusTab === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setStatusTab(t.key);
+                        setPage(1);
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors border"
+                      style={{
+                        background: active ? 'var(--action-primary)' : 'transparent',
+                        color: active ? 'var(--action-primary-text)' : 'var(--text-secondary)',
+                        borderColor: active ? 'transparent' : 'var(--border)',
+                      }}
                     >
-                      <option value="All">All</option>
-                      <option value="Active">Active</option>
-                      <option value="Inactive">Inactive</option>
-                      <option value="ex-employee">Ex-Employee</option>
-                    </select>
-                  </td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700"></td>
-                  <td className="p-1 border-r border-slate-200 dark:border-slate-700"></td>
-                  <td className="p-1"></td>
-                </tr>
-              </thead>
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-              {/* Table Data Body */}
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300">
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={15} className="p-6 text-center text-slate-400">
-                      Loading employees list...
-                    </td>
-                  </tr>
-                ) : filteredEmployees.length > 0 ? (
-                  filteredEmployees.map((emp: any, index: number) => {
-                    const empCodeText = emp.employeeCode || '—';
-                    const empNameText = `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || '—';
-                    const joiningDateText = emp.joiningDate
-                      ? new Date(emp.joiningDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-                      : '—';
-                    const loginInfo = loginMap.get(emp.id);
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <div className="relative flex-1 sm:w-72">
+                  <Search
+                    size={14}
+                    aria-hidden="true"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none"
+                    style={{ color: 'var(--text-secondary)' }}
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, code, or email…"
+                    aria-label="Search employees"
+                    className="w-full pl-8 pr-8 py-1.5 rounded-xl border text-xs focus:outline-none"
+                    style={{
+                      background: 'var(--surface-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 opacity-70 hover:opacity-100 cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
 
-                    return (
-                      <tr
-                        key={emp.id || index}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
-                      >
-                        {/* Employee ID as clickable blue link */}
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 font-mono font-medium">
-                          <Link
-                            to={`/employees/${emp.id}`}
-                            className="text-blue-600 dark:text-blue-400 hover:underline"
-                          >
-                            {empCodeText}
-                          </Link>
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 font-medium">
-                          <div className="flex items-center gap-2">
-                            {emp.photoUrl ? (
-                              <img
-                                src={emp.photoUrl}
-                                alt={empNameText}
-                                className="w-6 h-6 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
-                              />
-                            ) : (
-                              <div className="w-6 h-6 rounded-full bg-linear-to-tr from-slate-200 to-slate-300 dark:from-slate-700 dark:to-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[9px] flex items-center justify-center shrink-0 uppercase border border-slate-200/60 dark:border-slate-700/60">
-                                {(emp.firstName?.[0] || '') + (emp.lastName?.[0] || '') || 'E'}
-                              </div>
-                            )}
-                            <span className="truncate">{empNameText}</span>
-                          </div>
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800">
-                          {emp.state || 'Tamil Nadu'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800">
-                          {emp.branch?.name || 'Chennai'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800">
-                          {emp.department?.name || 'IT Department'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 text-slate-400">
-                          {emp.subDepartment || 'NA'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800">
-                          {emp.category || 'Staff'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 text-slate-400">
-                          {emp.subCategory || 'NA'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 text-slate-400">
-                          {emp.grade || '—'}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800">
-                          {emp.designation?.title || (index === 0 ? 'Team Leader' : 'Technical Support Engineer')}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 font-mono">
-                          {joiningDateText}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 font-medium">
-                          <span className="text-slate-800 dark:text-slate-200">
-                            {(emp.status || 'active').charAt(0).toUpperCase() + (emp.status || 'active').slice(1)}
-                          </span>
-                        </td>
+                <button
+                  type="button"
+                  onClick={() => setShowFilters((s) => !s)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer"
+                  style={{
+                    background: showFilters ? 'var(--surface-active)' : 'var(--surface-alt)',
+                    borderColor: showFilters ? 'var(--border-strong)' : 'var(--border)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <SlidersHorizontal size={13} aria-hidden="true" />
+                  Filters
+                </button>
 
-                        {/* Login Status */}
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800">
-                          {loginInfo?.hasLogin ? (
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                              loginInfo.isActive
-                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-                            }`}>
-                              {loginInfo.isActive ? 'Active' : 'Inactive'}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                              No Account
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Last Login */}
-                        <td className="p-2 border-r border-slate-200 dark:border-slate-800 text-[10px] text-slate-500">
-                          {loginInfo?.lastLoginAt
-                            ? new Date(loginInfo.lastLoginAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
-                            : '—'}
-                        </td>
-
-                        {/* Actions */}
-                        <td className="p-2 text-center relative">
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              onClick={() => { if (confirm(`Delete employee ${empNameText} (${empCodeText}) permanently? This removes their profile and all related records.`)) remove.mutate(emp.id); }}
-                              disabled={remove.isPending}
-                              title="Delete employee"
-                              className="inline-flex items-center justify-center w-7 h-7 rounded text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors disabled:opacity-30"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                            <div className="relative">
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setOpenActionMenu(openActionMenu === emp.id ? null : emp.id); }}
-                                title="Login actions"
-                                className="inline-flex items-center justify-center w-7 h-7 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-500/10 transition-colors"
-                              >
-                                <KeyRound size={14} />
-                              </button>
-                              {openActionMenu === emp.id && (
-                                <div className="absolute right-0 top-8 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg py-1 min-w-[160px]">
-                                  {!loginInfo?.hasLogin ? (
-                                    <button
-                                      onClick={() => { setOpenActionMenu(null); setCreateLoginFor({ id: emp.id, name: empNameText, email: emp.email || '' }); }}
-                                      className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                                    >
-                                      <KeyRound size={12} className="text-blue-500" /> Create Login
-                                    </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        onClick={() => { setOpenActionMenu(null); setResetPasswordFor({ id: emp.id, name: empNameText, email: loginInfo.loginEmail || emp.email || '' }); }}
-                                        className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                                      >
-                                        <RotateCcw size={12} className="text-amber-500" /> Reset Password
-                                      </button>
-                                      {loginInfo.isActive ? (
-                                        <button
-                                          onClick={() => { setOpenActionMenu(null); toggleLogin.mutate({ id: emp.id, active: false }); }}
-                                          className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                                        >
-                                          <UserX size={12} className="text-red-500" /> Deactivate Login
-                                        </button>
-                                      ) : (
-                                        <button
-                                          onClick={() => { setOpenActionMenu(null); toggleLogin.mutate({ id: emp.id, active: true }); }}
-                                          className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2"
-                                        >
-                                          <UserCheck size={12} className="text-emerald-500" /> Activate Login
-                                        </button>
-                                      )}
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan={15} className="p-6 text-center text-slate-400">
-                      No employees match the filter criteria.
-                    </td>
-                  </tr>
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer hover:underline"
+                    style={{ color: 'var(--action-primary)' }}
+                  >
+                    Reset
+                  </button>
                 )}
-              </tbody>
+              </div>
+            </div>
 
-            </table>
+            {showFilters && (
+              <div
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <label className="space-y-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  <span>Department</span>
+                  <select
+                    value={departmentFilter}
+                    onChange={(e) => setDepartmentFilter(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-xl border text-xs font-medium focus:outline-none"
+                    style={{
+                      background: 'var(--surface-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="">All Departments</option>
+                    {departmentOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  <span>Branch</span>
+                  <select
+                    value={branchFilter}
+                    onChange={(e) => setBranchFilter(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-xl border text-xs font-medium focus:outline-none"
+                    style={{
+                      background: 'var(--surface-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="">All Branches</option>
+                    {branchOptions.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  <span>Login Account</span>
+                  <select
+                    value={loginFilter}
+                    onChange={(e) => setLoginFilter(e.target.value as any)}
+                    className="w-full px-2.5 py-1.5 rounded-xl border text-xs font-medium focus:outline-none"
+                    style={{
+                      background: 'var(--surface-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="all">All Logins</option>
+                    <option value="active">Login Active</option>
+                    <option value="inactive">Login Inactive</option>
+                    <option value="none">No Account</option>
+                  </select>
+                </label>
+              </div>
+            )}
           </div>
 
-          {/* Bottom Pagination */}
-          <div className="flex justify-between items-center text-xs text-slate-500 pt-2">
-            <div>
-              Showing {filteredEmployees.length} of {data?.total || filteredEmployees.length} employees
-            </div>
-            <div className="flex gap-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                className="px-2.5 py-1 border rounded disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Previous
-              </button>
-              <button
-                onClick={() => setPage(p => p + 1)}
-                className="px-2.5 py-1 border rounded hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          {/* Employees Table Card */}
+          <div
+            className="rounded-2xl border shadow-sm overflow-hidden"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            {isLoading ? (
+              <div className="py-16 flex flex-col items-center justify-center gap-3">
+                <Spinner size="md" />
+                <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Loading employees directory…
+                </span>
+              </div>
+            ) : filteredEmployees.length === 0 ? (
+              <EmptyState
+                icon={UserMinus}
+                title="No employees found"
+                description={
+                  hasFilters
+                    ? 'No employee records match your current search or filter criteria.'
+                    : 'Add your first employee or import staff from a spreadsheet.'
+                }
+                action={
+                  hasFilters ? (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
+                      style={{
+                        background: 'var(--surface-alt)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Reset filters
+                    </button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr
+                        className="border-b text-[11px] font-bold uppercase tracking-wider"
+                        style={{
+                          background: 'var(--surface-alt)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <th className="py-3 px-4">Employee</th>
+                        <th className="py-3 px-3">Department &amp; Role</th>
+                        <th className="py-3 px-3">Company / Branch</th>
+                        <th className="py-3 px-3">Joining Date</th>
+                        <th className="py-3 px-3">Employment</th>
+                        <th className="py-3 px-3">Login Status</th>
+                        <th className="py-3 px-3">Last Login</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
 
-        </div>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {filteredEmployees.map((emp: any) => {
+                        const empCodeText = emp.employeeCode || '—';
+                        const empNameText = `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || '—';
+                        const loginInfo = loginMap.get(emp.id);
+                        const statusMeta = formatEmpStatus(emp.status);
+                        const isEx = (emp.status || '').toLowerCase() === 'ex-employee';
+
+                        return (
+                          <tr
+                            key={emp.id}
+                            className="group transition-colors hover:bg-[var(--surface-hover)]"
+                          >
+                            {/* Employee + Avatar + Code */}
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3 min-w-[200px]">
+                                {emp.photoUrl ? (
+                                  <img
+                                    src={emp.photoUrl}
+                                    alt={empNameText}
+                                    className="w-9 h-9 rounded-full object-cover border shrink-0"
+                                    style={{ borderColor: 'var(--border)' }}
+                                  />
+                                ) : (
+                                  <div
+                                    className="w-9 h-9 rounded-full font-bold text-xs flex items-center justify-center shrink-0 uppercase border"
+                                    style={{
+                                      background: 'var(--surface-alt)',
+                                      borderColor: 'var(--border-strong)',
+                                      color: 'var(--action-primary)',
+                                    }}
+                                  >
+                                    {(emp.firstName?.[0] || '') + (emp.lastName?.[0] || '') || 'E'}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <Link
+                                    to={`/employees/${emp.id}`}
+                                    className="font-semibold hover:underline flex items-center gap-1 truncate"
+                                    style={{ color: 'var(--text-primary)' }}
+                                  >
+                                    <span className="truncate">{empNameText}</span>
+                                    <ExternalLink
+                                      size={11}
+                                      aria-hidden="true"
+                                      className="opacity-0 group-hover:opacity-70 shrink-0"
+                                    />
+                                  </Link>
+                                  <div className="flex items-center gap-1.5 text-[11px] opacity-75 truncate" style={{ color: 'var(--text-secondary)' }}>
+                                    <span className="font-mono font-semibold">{empCodeText}</span>
+                                    {emp.email && (
+                                      <>
+                                        <span>·</span>
+                                        <span className="truncate">{emp.email}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Department & Designation */}
+                            <td className="py-3 px-3 min-w-[160px]">
+                              <div className="font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                                {emp.department?.name || '—'}
+                              </div>
+                              <div className="text-[11px] opacity-75 truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {emp.designation?.title || '—'}
+                              </div>
+                            </td>
+
+                            {/* Company & Branch */}
+                            <td className="py-3 px-3 min-w-[150px]">
+                              <div className="flex items-center gap-1 font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                                <Building2 size={12} aria-hidden="true" className="opacity-60 shrink-0" />
+                                <span className="truncate">{emp.company?.displayName || emp.company?.name || '—'}</span>
+                              </div>
+                              <div className="text-[11px] opacity-75 truncate pl-4" style={{ color: 'var(--text-secondary)' }}>
+                                {emp.branch?.name || '—'}
+                              </div>
+                            </td>
+
+                            {/* Joining Date */}
+                            <td className="py-3 px-3 whitespace-nowrap font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              {emp.joiningDate ? fmtDateShort(emp.joiningDate) : '—'}
+                            </td>
+
+                            {/* Employment Status */}
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <span
+                                className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                                style={{
+                                  background: statusMeta.bg,
+                                  color: statusMeta.color,
+                                  borderColor: statusMeta.border,
+                                }}
+                              >
+                                {statusMeta.label}
+                              </span>
+                            </td>
+
+                            {/* Login Status */}
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              {loginInfo?.hasLogin ? (
+                                <span
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                                  style={
+                                    loginInfo.isActive
+                                      ? {
+                                          background: 'var(--success-bg, rgba(5,150,105,0.1))',
+                                          color: 'var(--success-text, #059669)',
+                                          borderColor: 'var(--success-border, rgba(5,150,105,0.22))',
+                                        }
+                                      : {
+                                          background: 'var(--danger-bg, rgba(220,38,38,0.1))',
+                                          color: 'var(--danger-text, #DC2626)',
+                                          borderColor: 'var(--danger-border, rgba(220,38,38,0.22))',
+                                        }
+                                  }
+                                >
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full"
+                                    style={{
+                                      background: loginInfo.isActive
+                                        ? 'var(--success, #059669)'
+                                        : 'var(--danger, #DC2626)',
+                                    }}
+                                  />
+                                  {loginInfo.isActive ? 'Active' : 'Inactive'}
+                                </span>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border"
+                                  style={{
+                                    background: 'var(--surface-alt)',
+                                    borderColor: 'var(--border)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  No Account
+                                </span>
+                              )}
+                            </td>
+
+                            {/* Last Login */}
+                            <td className="py-3 px-3 whitespace-nowrap text-[11px] opacity-80" style={{ color: 'var(--text-secondary)' }}>
+                              {loginInfo?.lastLoginAt ? fmtDateTime(loginInfo.lastLoginAt) : '—'}
+                            </td>
+
+                            {/* Actions */}
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1 relative">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOpenActionMenu(openActionMenu === emp.id ? null : emp.id);
+                                  }}
+                                  aria-label={`Manage login for ${empNameText}`}
+                                  title="Login & account actions"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors hover:opacity-85"
+                                  style={{
+                                    background: 'var(--surface-alt)',
+                                    borderColor: 'var(--border)',
+                                    color: 'var(--text-primary)',
+                                  }}
+                                >
+                                  <KeyRound size={12} aria-hidden="true" />
+                                  <span className="hidden xl:inline">Account</span>
+                                  <MoreVertical size={12} aria-hidden="true" className="opacity-60" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteEmp({ id: emp.id, name: empNameText, code: empCodeText })
+                                  }
+                                  disabled={remove.isPending}
+                                  aria-label={`Delete ${empNameText}`}
+                                  title="Delete employee"
+                                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg border cursor-pointer transition-colors hover:opacity-85 disabled:opacity-30"
+                                  style={{
+                                    background: 'var(--danger-bg, rgba(220,38,38,0.08))',
+                                    borderColor: 'var(--danger-border, rgba(220,38,38,0.2))',
+                                    color: 'var(--danger-text, #DC2626)',
+                                  }}
+                                >
+                                  <Trash2 size={13} aria-hidden="true" />
+                                </button>
+
+                                {openActionMenu === emp.id && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="absolute right-0 top-10 z-50 rounded-xl border shadow-lg py-1.5 min-w-[180px] text-left"
+                                    style={{
+                                      background: 'var(--surface-elevated, var(--surface))',
+                                      borderColor: 'var(--border-strong)',
+                                    }}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenActionMenu(null);
+                                        navigate(`/employees/${emp.id}`);
+                                      }}
+                                      className="w-full text-left px-3 py-2 text-xs font-medium hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                                      style={{ color: 'var(--text-primary)' }}
+                                    >
+                                      <ExternalLink size={13} aria-hidden="true" className="opacity-70" />
+                                      View Profile
+                                    </button>
+
+                                    {!loginInfo?.hasLogin ? (
+                                      <button
+                                        type="button"
+                                        disabled={isEx}
+                                        onClick={() => {
+                                          setOpenActionMenu(null);
+                                          setCreateLoginFor({ id: emp.id, name: empNameText, email: emp.email || '' });
+                                        }}
+                                        className="w-full text-left px-3 py-2 text-xs font-medium hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                        style={{ color: 'var(--text-primary)' }}
+                                      >
+                                        <KeyRound size={13} aria-hidden="true" style={{ color: 'var(--info-text, #2563EB)' }} />
+                                        Create Login
+                                      </button>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenActionMenu(null);
+                                            setResetPasswordFor({
+                                              id: emp.id,
+                                              name: empNameText,
+                                              email: loginInfo.loginEmail || emp.email || '',
+                                            });
+                                          }}
+                                          className="w-full text-left px-3 py-2 text-xs font-medium hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                                          style={{ color: 'var(--text-primary)' }}
+                                        >
+                                          <RotateCcw size={13} aria-hidden="true" style={{ color: 'var(--warning-text, #D97706)' }} />
+                                          Reset Password
+                                        </button>
+
+                                        {loginInfo.isActive ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenActionMenu(null);
+                                              toggleLogin.mutate({ id: emp.id, active: false });
+                                            }}
+                                            className="w-full text-left px-3 py-2 text-xs font-medium hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                                            style={{ color: 'var(--danger-text, #DC2626)' }}
+                                          >
+                                            <UserX size={13} aria-hidden="true" />
+                                            Deactivate Login
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            disabled={isEx}
+                                            title={isEx ? 'Restore employee status to active first' : undefined}
+                                            onClick={() => {
+                                              setOpenActionMenu(null);
+                                              toggleLogin.mutate({ id: emp.id, active: true });
+                                            }}
+                                            className="w-full text-left px-3 py-2 text-xs font-medium hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                            style={{ color: 'var(--success-text, #059669)' }}
+                                          >
+                                            <UserCheck size={13} aria-hidden="true" />
+                                            Activate Login
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Footer */}
+                <div
+                  className="flex flex-col sm:flex-row justify-between items-center gap-3 px-4 py-3 border-t text-xs"
+                  style={{
+                    background: 'var(--surface-alt)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <div>
+                    Showing <strong style={{ color: 'var(--text-primary)' }}>{filteredEmployees.length}</strong> of{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>{data?.total ?? filteredEmployees.length}</strong>{' '}
+                    employees · Page {page} of {totalPages}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--surface-hover)]"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <ChevronLeft size={13} aria-hidden="true" />
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--surface-hover)]"
+                      style={{
+                        background: 'var(--surface)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Next
+                      <ChevronRight size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </>
       )}
-
     </div>
   );
 }

@@ -407,12 +407,14 @@ export interface Employee {
   bankIfsc?: string;
   departmentId?: string | null;
   designationId?: string | null;
+  branchId?: string | null;
   managerId?: string | null;
   roleId?: string | null;
   education?: any;
   experience?: any;
   department?: { name: string; id?: string } | null;
   designation?: { title: string; id?: string } | null;
+  branch?: { name: string; id?: string } | null;
   company?: { id: string; name: string; displayName?: string | null } | null;
   manager?: Employee | null;
   joiningDate?: string | null;
