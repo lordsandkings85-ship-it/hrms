@@ -312,6 +312,46 @@ describe('PermissionRequestService', () => {
       expect(prisma.attendanceLog.update).not.toHaveBeenCalled();
     });
 
+    it('recalculates extraMinutes when approving permission on an already checked-out NORMAL log', async () => {
+      prisma.company = { findUnique: jest.fn(async () => ({ timezone: 'Asia/Kolkata' })) };
+      (prisma.permissionRequest.findUnique as jest.Mock).mockResolvedValue(
+        baseRequest({
+          date: new Date('2026-12-10T00:00:00.000Z'),
+          fromTime: '10:16',
+          toTime: '11:46',
+          minutes: 90,
+        }),
+      );
+      (prisma.attendanceLog.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'log-1',
+          employeeId: 'emp-1',
+          date: new Date('2026-12-10T00:00:00.000Z'),
+          checkIn: new Date('2026-12-10T06:16:18.285Z'),
+          checkOut: new Date('2026-12-10T14:43:46.633Z'),
+          workedMinutes: 0,
+          requiredMinutes: 540,
+          checkoutType: 'NORMAL',
+          lateStatus: 'late',
+          status: 'late',
+          attendanceStatus: null,
+        },
+      ]);
+
+      await service.approve('req-1', 'company-1', 'user-2');
+      expect(prisma.attendanceLog.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'log-1' },
+          data: expect.objectContaining({
+            workedMinutes: 507,
+            extraMinutes: 57,
+            overtimeMinutes: 57,
+            attendanceStatus: 'FULL_DAY_PRESENT',
+          }),
+        }),
+      );
+    });
+
     it('rejects without a reason', async () => {
       await expect(service.reject('req-1', 'company-1', 'user-2', '')).rejects.toThrow(BadRequestException);
     });

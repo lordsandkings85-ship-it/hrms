@@ -1205,6 +1205,45 @@ describe('AttendanceService.checkOut — extra hours & daily work report', () =>
       'Please submit your daily work report before checking out',
     );
   });
+
+  it('credits non-overlapping approved permission minutes toward extraMinutes at checkout', async () => {
+    jest.setSystemTime(new Date('2026-12-10T14:43:46.633Z')); // 20:13:46 IST
+    const { service, prisma } = buildCheckoutService({ requiredMinutes: 540 });
+    prisma.attendanceLog.findUnique.mockResolvedValueOnce({
+      id: 'log-perm',
+      employeeId: 'e-1',
+      date: new Date('2026-12-10T00:00:00Z'),
+      checkIn: new Date('2026-12-10T06:16:18.285Z'), // 11:46:18 IST -> 507 min worked
+      checkOut: null,
+      requiredMinutes: 540,
+      attendanceStatus: null,
+      isWeeklyOff: false,
+      compOffCredited: false,
+      employee: { id: 'e-1', companyId: 'c-1', firstName: 'Mahendran', lastName: 'Kumar', employeeCode: 'LAK1801' },
+      dailyWorkReport: null,
+    });
+    prisma.shiftAssignment.findFirst.mockResolvedValueOnce({
+      shift: { startTime: '09:30', endTime: '18:30', allowance: 0, shiftType: { graceMinutes: 60 } },
+    });
+    prisma.company = { findUnique: jest.fn(async () => ({ timezone: 'Asia/Kolkata' })) };
+    prisma.permissionRequest = {
+      findMany: jest.fn(async () => [
+        { date: new Date('2026-12-10T00:00:00Z'), fromTime: '10:16', toTime: '11:46', minutes: 90 },
+      ]),
+    };
+
+    await service.checkOut('c-1', 'log-perm', 'u-1', { reportContent: 'Completed assigned tasks' });
+    expect(prisma.attendanceLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          workedMinutes: 507,
+          extraMinutes: 57,
+          overtimeMinutes: 57,
+          attendanceStatus: 'FULL_DAY_PRESENT',
+        }),
+      }),
+    );
+  });
 });
 
 describe('AttendanceService.checkOutNoWork — 18:30 cutoff & Admin/HR notification', () => {

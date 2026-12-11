@@ -4,6 +4,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { getGroupParentCompanyIds, holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
 import { computeLatePenalty, MAX_LATES_FALLBACK } from './late-allowance.util';
 import { parseSaturdayOffRule, resolveSaturdayWeeklyOff, saturdayOffLabel } from './weekly-off.util';
+import { computeShiftExtraMinutes, getApprovedPermissionMinutesForLog } from './extra-hours.util';
 
 /** Haversine formula — returns distance in metres between two GPS points */
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -111,16 +112,6 @@ function validateCheckInPhoto(photoUrl?: string | null): string | undefined {
     throw new BadRequestException('Invalid check-in photo format (PNG, JPEG, or WebP required)');
   }
   return trimmed;
-}
-
-/** Compute shift-based extra working minutes from the assigned/snapshotted shift
- *  duration. Employees without an assigned shift (`requiredMinutes` unset) earn 0. */
-function computeShiftExtraMinutes(
-  workedMinutes: number,
-  requiredMinutes: number | null | undefined,
-): number {
-  if (requiredMinutes == null || requiredMinutes <= 0) return 0;
-  return Math.max(0, workedMinutes - requiredMinutes);
 }
 
 function zonedWallClock(timeZone: string, date: Date) {
@@ -440,16 +431,24 @@ export class AttendanceService {
     }
 
     const checkIn = log.checkIn ? log.checkIn.getTime() : Date.now();
-    const now = Date.now();
-    const workedMinutes = Math.max(0, Math.round((now - checkIn) / 60000));
-    const extraMinutes = computeShiftExtraMinutes(workedMinutes, required);
+    const checkOutAt = new Date();
+    const workedMinutes = Math.max(0, Math.round((checkOutAt.getTime() - checkIn) / 60000));
+    const creditedPermMinutes = await getApprovedPermissionMinutesForLog(this.prisma, {
+      employeeId: log.employeeId,
+      date: log.date,
+      checkIn: log.checkIn ?? new Date(checkIn),
+      checkOut: checkOutAt,
+      timeZone: ctx?.timezone || 'UTC',
+    });
+    const extraMinutes = computeShiftExtraMinutes(workedMinutes, required, creditedPermMinutes);
 
-    // Rule 2 — compare worked duration with required shift duration (via snapshot)
+    // Rule 2 — compare worked duration (plus non-overlapping approved permission) with shift duration
     let attendanceStatus: string | null = log.attendanceStatus ?? null;
     const incompleteEnabled = policyMap.get('custom.incompleteShiftEnabled') !== 'false';
     if (required && required > 0) {
       const thresholdPct = Number(policyMap.get('custom.incompleteShiftThresholdPct') ?? 100);
-      const complete = workedMinutes * 100 >= required * thresholdPct;
+      const effectiveMinutes = workedMinutes + creditedPermMinutes;
+      const complete = effectiveMinutes * 100 >= required * thresholdPct;
       if (complete) {
         attendanceStatus = 'FULL_DAY_PRESENT';
       } else if (incompleteEnabled) {
@@ -461,7 +460,7 @@ export class AttendanceService {
       this.prisma.attendanceLog.update({
         where: { id: logId },
         data: {
-          checkOut: new Date(),
+          checkOut: checkOutAt,
           overtimeMinutes: extraMinutes,
           extraMinutes,
           workedMinutes,
@@ -839,7 +838,14 @@ export class AttendanceService {
     const durationMins = Math.max(0, Math.round((ts.getTime() - existing.checkIn.getTime()) / 60000));
     const ctx = await this.resolveShiftContext(targetCompanyId, employeeId, existing.date);
     const required = existing.requiredMinutes ?? ctx?.requiredMinutes ?? null;
-    const extraMinutes = computeShiftExtraMinutes(durationMins, required);
+    const creditedPermMinutes = await getApprovedPermissionMinutesForLog(this.prisma, {
+      employeeId,
+      date: existing.date,
+      checkIn: existing.checkIn,
+      checkOut: ts,
+      timeZone: tz,
+    });
+    const extraMinutes = computeShiftExtraMinutes(durationMins, required, creditedPermMinutes);
     return this.prisma.attendanceLog.update({
       where: { id: existing.id },
       data: {
@@ -2337,9 +2343,17 @@ export class AttendanceService {
       if (newCheckOut) {
         const worked = Math.max(0, Math.round((newCheckOut.getTime() - newCheckIn.getTime()) / 60000));
         data.workedMinutes = worked;
-        // Extra hours are measured strictly against the assigned shift duration (snapshot).
+        // Extra hours are measured strictly against the assigned shift duration (snapshot),
+        // crediting non-overlapping approved permissions on that day.
         const requiredForExtra = data.requiredMinutes ?? req.attendanceLog?.requiredMinutes ?? null;
-        const extraMinutes = computeShiftExtraMinutes(worked, requiredForExtra);
+        const creditedPermMinutes = await getApprovedPermissionMinutesForLog(this.prisma, {
+          employeeId: req.employeeId,
+          date: req.attendanceLog?.date ?? newCheckIn,
+          checkIn: newCheckIn,
+          checkOut: newCheckOut,
+          timeZone: ctx?.timezone || 'UTC',
+        });
+        const extraMinutes = computeShiftExtraMinutes(worked, requiredForExtra, creditedPermMinutes);
         data.extraMinutes = extraMinutes;
         data.overtimeMinutes = extraMinutes;
         let attendanceStatus: string | null = req.attendanceLog?.attendanceStatus ?? null;
@@ -2347,7 +2361,7 @@ export class AttendanceService {
         const incompleteEnabled = policyMap.get('custom.incompleteShiftEnabled') !== 'false';
         if (required && required > 0) {
           const thresholdPct = Number(policyMap.get('custom.incompleteShiftThresholdPct') ?? 100);
-          const complete = worked * 100 >= required * thresholdPct;
+          const complete = (worked + creditedPermMinutes) * 100 >= required * thresholdPct;
           if (complete) {
             attendanceStatus = 'FULL_DAY_PRESENT';
           } else if (incompleteEnabled) {

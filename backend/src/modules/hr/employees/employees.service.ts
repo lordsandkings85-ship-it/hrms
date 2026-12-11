@@ -316,6 +316,10 @@ export class EmployeesService {
         }
       }
 
+      if (dto.status && dto.status !== 'active') {
+        await this.deactivateEmployeeLoginTx(tx, id, `Employee status changed to ${dto.status}`);
+      }
+
       return updated;
     }, { timeout: 30000 });
 
@@ -323,34 +327,61 @@ export class EmployeesService {
     return decryptEmployeeNested(decryptPiiFields(employee));
   }
 
+  private async deactivateEmployeeLoginTx(
+    tx: any,
+    employeeId: string,
+    reason: string,
+  ): Promise<void> {
+    const linkedUser = await tx.user.findUnique({
+      where: { employeeId },
+      select: { id: true, passwordHash: true },
+    });
+    if (!linkedUser) return;
+
+    const currentHash = linkedUser.passwordHash || '';
+    if (!currentHash.startsWith('!DISABLED!')) {
+      const disabledHash = `!DISABLED!${await bcrypt.hash(`DISABLED_${Date.now()}_${employeeId}`, 12)}`;
+      await tx.user.update({
+        where: { id: linkedUser.id },
+        data: { passwordHash: disabledHash },
+      });
+    }
+
+    await tx.refreshToken.updateMany({
+      where: { userId: linkedUser.id, revoked: false },
+      data: { revoked: true },
+    });
+
+    await tx.userSession.updateMany({
+      where: { userId: linkedUser.id, status: 'ACTIVE' },
+      data: { status: 'REVOKED', revokedAt: new Date(), revokedReason: reason },
+    });
+  }
+
   async archive(companyId: string, userId: string, id: string) {
     const emp = await this.findOne(companyId, userId, id);
-    const [employee] = await this.prisma.$transaction([
-      this.prisma.employee.update({
+    const employee = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.employee.update({
         where: { id },
         data: { status: 'archived' },
-      }),
-      this.prisma.refreshToken.updateMany({
-        where: { user: { employeeId: id }, revoked: false },
-        data: { revoked: true },
-      }),
-    ]);
+      });
+      await this.deactivateEmployeeLoginTx(tx, id, 'Employee archived');
+      return updated;
+    });
     await this.audit(emp.companyId || companyId, userId, 'archive', id);
     return employee;
   }
 
   async terminate(companyId: string, userId: string, id: string) {
     const emp = await this.findOne(companyId, userId, id);
-    const [employee] = await this.prisma.$transaction([
-      this.prisma.employee.update({
+    const employee = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.employee.update({
         where: { id },
         data: { status: 'terminated' },
-      }),
-      this.prisma.refreshToken.updateMany({
-        where: { user: { employeeId: id }, revoked: false },
-        data: { revoked: true },
-      }),
-    ]);
+      });
+      await this.deactivateEmployeeLoginTx(tx, id, 'Employee terminated');
+      return updated;
+    });
     await this.audit(emp.companyId || companyId, userId, 'terminate', id);
     return employee;
   }
@@ -472,11 +503,14 @@ export class EmployeesService {
         firstName: true,
         lastName: true,
         email: true,
+        status: true,
         company: { select: { name: true, displayName: true } },
         user: {
           select: {
             id: true,
             email: true,
+            passwordHash: true,
+            securityBlocked: true,
             lastLoginAt: true,
             createdAt: true,
             role: { select: { name: true } },
@@ -486,19 +520,27 @@ export class EmployeesService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return employees.map((emp) => ({
-      employeeId: emp.id,
-      employeeCode: emp.employeeCode,
-      employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
-      companyName: emp.company?.displayName || emp.company?.name || null,
-      email: emp.email,
-      hasLogin: !!emp.user,
-      isActive: !!emp.user,
-      loginEmail: emp.user?.email || null,
-      roleName: emp.user?.role?.name || null,
-      lastLoginAt: emp.user?.lastLoginAt || null,
-      accountCreatedAt: emp.user?.createdAt || null,
-    }));
+    return employees.map((emp) => {
+      const isLoginActive =
+        !!emp.user &&
+        !emp.user.securityBlocked &&
+        (!emp.status || emp.status === 'active') &&
+        !emp.user.passwordHash?.startsWith('!DISABLED!');
+
+      return {
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+        companyName: emp.company?.displayName || emp.company?.name || null,
+        email: emp.email,
+        hasLogin: !!emp.user,
+        isActive: isLoginActive,
+        loginEmail: emp.user?.email || null,
+        roleName: emp.user?.role?.name || null,
+        lastLoginAt: emp.user?.lastLoginAt || null,
+        accountCreatedAt: emp.user?.createdAt || null,
+      };
+    });
   }
 
   async createLoginForEmployee(companyId: string, userId: string, employeeId: string, dto: CreateLoginDto) {
@@ -508,6 +550,9 @@ export class EmployeesService {
       include: { user: true },
     });
     if (!employee) throw new NotFoundException('Employee not found');
+    if (employee.status && employee.status !== 'active') {
+      throw new BadRequestException('Cannot create login for an inactive or ex-employee');
+    }
     if (!employee.email) throw new BadRequestException('Employee has no email on file');
     if (employee.user) throw new ConflictException('Employee already has a login account');
 
@@ -549,6 +594,9 @@ export class EmployeesService {
     if (!employee.user) throw new BadRequestException('Employee has no login account');
 
     if (dto.active) {
+      if (employee.status && employee.status !== 'active') {
+        throw new BadRequestException('Cannot activate login for an inactive or ex-employee');
+      }
       const newPassword = employee.employeeCode.toLowerCase();
       const passwordHash = await bcrypt.hash(newPassword, 12);
       await this.prisma.user.update({
@@ -556,10 +604,8 @@ export class EmployeesService {
         data: { passwordHash },
       });
     } else {
-      const disabledHash = await bcrypt.hash(`DISABLED_${Date.now()}_${employee.id}`, 12);
-      await this.prisma.user.update({
-        where: { id: employee.user.id },
-        data: { passwordHash: disabledHash },
+      await this.prisma.$transaction(async (tx) => {
+        await this.deactivateEmployeeLoginTx(tx, employee.id, 'Login deactivated by administrator');
       });
     }
 

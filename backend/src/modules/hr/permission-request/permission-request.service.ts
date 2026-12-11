@@ -8,6 +8,11 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { isGroupWideUser } from '../../../utils/group-access.util';
 import { MAX_PERMISSIONS_FALLBACK } from '../attendance/late-allowance.util';
+import {
+  computeNonOverlappingPermissionMinutes,
+  computeShiftExtraMinutes,
+  zonedDateTimeAt,
+} from '../attendance/extra-hours.util';
 
 export const PERMISSION_MIN_MINUTES = 30;
 export const PERMISSION_MAX_MINUTES = 180;
@@ -375,10 +380,20 @@ export class PermissionRequestService {
    */
   private async applyExcuse(req: any, approverId: string) {
     const targetCompanyId = req.employee?.companyId ?? req.companyId;
+    const utcY = req.date.getUTCFullYear();
+    const utcM = req.date.getUTCMonth();
+    const utcD = req.date.getUTCDate();
     const localDay = new Date(req.date.getFullYear(), req.date.getMonth(), req.date.getDate());
-    const dayEnd = new Date(localDay.getTime() + 24 * 60 * 60 * 1000);
+    const company = (this.prisma as any).company?.findUnique
+      ? await this.prisma.company.findUnique({ where: { id: targetCompanyId }, select: { timezone: true } })
+      : null;
+    const tz = company?.timezone || 'Asia/Kolkata';
+    const zonedStart = zonedDateTimeAt(tz, utcY, utcM, utcD, 0, 0);
+    const utcStart = new Date(Date.UTC(utcY, utcM, utcD, 0, 0, 0, 0));
+    const queryStart = new Date(Math.min(localDay.getTime(), zonedStart.getTime(), utcStart.getTime()));
+    const dayEnd = new Date(Math.max(localDay.getTime(), utcStart.getTime()) + 24 * 60 * 60 * 1000);
     const logs = await this.prisma.attendanceLog.findMany({
-      where: { employeeId: req.employeeId, date: { gte: localDay, lt: dayEnd } },
+      where: { employeeId: req.employeeId, date: { gte: queryStart, lt: dayEnd } },
     });
 
     if (logs.length === 0) {
@@ -397,6 +412,25 @@ export class PermissionRequestService {
       return;
     }
 
+    const hasCompletedPunch = logs.some((l: any) => l.checkIn && l.checkOut && l.checkoutType !== 'NO_WORK');
+    let dayPerms = [{ id: req.id, date: req.date, fromTime: req.fromTime, toTime: req.toTime, minutes: req.minutes }];
+    if (hasCompletedPunch && (this.prisma as any).permissionRequest?.findMany) {
+      const existingApproved = await this.prisma.permissionRequest.findMany({
+        where: {
+          employeeId: req.employeeId,
+          status: 'approved',
+          date: { gte: utcStart, lt: new Date(utcStart.getTime() + 24 * 60 * 60 * 1000) },
+        },
+        select: { id: true, date: true, fromTime: true, toTime: true, minutes: true },
+      });
+      if (Array.isArray(existingApproved)) {
+        const seen = new Set(dayPerms.map((p) => p.id));
+        for (const p of existingApproved) {
+          if (!seen.has(p.id)) dayPerms.push(p);
+        }
+      }
+    }
+
     for (const log of logs) {
       const updates: Record<string, any> = {
         lateMinutes: 0,
@@ -406,6 +440,28 @@ export class PermissionRequestService {
       };
       if (log.attendanceStatus === null || log.attendanceStatus === 'OFF_DAY_OR_INCOMPLETE') {
         updates.attendanceStatus = 'FULL_DAY_PRESENT';
+      }
+      if (log.checkIn && log.checkOut && log.checkoutType !== 'NO_WORK') {
+        const checkInDate = new Date(log.checkIn);
+        const checkOutDate = new Date(log.checkOut);
+        const worked = log.workedMinutes && log.workedMinutes > 0
+          ? log.workedMinutes
+          : Math.max(0, Math.round((checkOutDate.getTime() - checkInDate.getTime()) / 60000));
+        if (!log.workedMinutes || log.workedMinutes <= 0) {
+          updates.workedMinutes = worked;
+        }
+        const creditedPermMinutes = computeNonOverlappingPermissionMinutes({
+          permissions: dayPerms,
+          checkIn: checkInDate,
+          checkOut: checkOutDate,
+          timeZone: tz,
+        });
+        const required = log.requiredMinutes ?? null;
+        if (required && required > 0) {
+          const extraMinutes = computeShiftExtraMinutes(worked, required, creditedPermMinutes);
+          updates.extraMinutes = extraMinutes;
+          updates.overtimeMinutes = extraMinutes;
+        }
       }
       await this.prisma.attendanceLog.update({
         where: { id: log.id },
