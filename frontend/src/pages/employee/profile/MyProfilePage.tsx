@@ -1,38 +1,76 @@
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  User, Briefcase, Mail, Phone, Calendar, ShieldCheck,
+  MapPin, Landmark, Users, Award, FileText, Building2,
+  Edit3, Clock, GraduationCap, BadgeCheck, CheckCircle2, X
+} from 'lucide-react';
 import { employeesApi } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { Spinner } from '../../../components/ui/Spinner';
-import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/ToastProvider';
-import { 
-  User, Briefcase, Mail, Phone, Calendar, ShieldCheck, 
-  MapPin, Landmark, Users, Award, FileText, Info, Building, Edit3
-} from 'lucide-react';
-import { useState } from 'react';
 import { getServerNow } from '../../../utils/serverTime';
-import { fmt24To12 } from '../../../utils/formatDate';
+import { fmt24To12, fmtDateShort } from '../../../utils/formatDate';
 import { EditProfileModal } from '../../../features/employee/EditProfileModal';
+
+type ProfileTab = 'overview' | 'personal' | 'contact' | 'statutory' | 'career';
+
+function InfoField({
+  label,
+  value,
+  mono = false,
+  highlight = false,
+  className = '',
+}: {
+  label: string;
+  value?: string | number | null;
+  mono?: boolean;
+  highlight?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-xl border px-3.5 py-2.5 ${className}`}
+      style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+    >
+      <div className="text-[10px] font-bold uppercase tracking-wider opacity-70" style={{ color: 'var(--text-secondary)' }}>
+        {label}
+      </div>
+      <div
+        className={`mt-1 text-sm font-semibold break-words ${mono ? 'font-mono' : ''}`}
+        style={{ color: highlight ? 'var(--action-primary)' : 'var(--text-primary)' }}
+      >
+        {value !== undefined && value !== null && String(value).trim() !== '' ? value : '—'}
+      </div>
+    </div>
+  );
+}
 
 export default function MyProfilePage() {
   const { user } = useAuthStore();
   const empId = user?.employee?.id;
-  const [activeTab, setActiveTab] = useState<'overview' | 'personal' | 'contact' | 'statutory'>('overview');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const queryClient = useQueryClient();
   const { success: toastSuccess, error: toastError } = useToast();
   const [isEditCompliance, setIsEditCompliance] = useState(false);
-  const [complianceDraft, setComplianceDraft] = useState<{ uan: string; pfNumber: string; esic: string; pan: string; aadhaar: string }>({
-    uan: '', pfNumber: '', esic: '', pan: '', aadhaar: '',
-  });
+  const [complianceDraft, setComplianceDraft] = useState<{
+    uan: string;
+    pfNumber: string;
+    esic: string;
+    pan: string;
+    aadhaar: string;
+  }>({ uan: '', pfNumber: '', esic: '', pan: '', aadhaar: '' });
 
   const complianceMutation = useMutation({
-    mutationFn: () => employeesApi.updateMyCompliance({
-      uan: complianceDraft.uan,
-      pfNumber: complianceDraft.pfNumber,
-      esic: complianceDraft.esic,
-      pan: complianceDraft.pan,
-      aadhaar: complianceDraft.aadhaar,
-    }),
+    mutationFn: () =>
+      employeesApi.updateMyCompliance({
+        uan: complianceDraft.uan,
+        pfNumber: complianceDraft.pfNumber,
+        esic: complianceDraft.esic,
+        pan: complianceDraft.pan,
+        aadhaar: complianceDraft.aadhaar,
+      }),
     onSuccess: () => {
       toastSuccess('Compliance details saved');
       setIsEditCompliance(false);
@@ -60,26 +98,38 @@ export default function MyProfilePage() {
 
   if (isLoading) {
     return (
-      <div className="page-container flex items-center justify-center h-64">
+      <div className="page-container flex flex-col items-center justify-center h-72 gap-3">
         <Spinner size="lg" />
+        <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+          Loading your employee profile…
+        </span>
       </div>
     );
   }
 
   if (!emp) {
     return (
-      <div className="page-container">
-        <div className="bg-rose-500/5 dark:bg-rose-950/20 text-rose-500 dark:text-rose-400 p-4 rounded-xl border border-rose-500/10">
-          Profile data not found. Please contact support.
+      <div className="page-container max-w-4xl">
+        <div
+          className="rounded-2xl border p-6 text-sm font-medium"
+          style={{
+            background: 'var(--danger-bg)',
+            borderColor: 'var(--danger-border)',
+            color: 'var(--danger-text)',
+          }}
+        >
+          Profile data not found. Please contact HR or support.
         </div>
       </div>
     );
   }
 
-  const managerName = emp.manager 
+  const empAny = emp as any;
+  const fullName = `${emp.firstName || ''} ${emp.lastName || ''}`.trim();
+  const initials = `${emp.firstName?.[0] || ''}${emp.lastName?.[0] || ''}`.toUpperCase() || 'U';
+  const managerName = emp.manager
     ? `${emp.manager.firstName} ${emp.manager.lastName}`
-    : '—';
-
+    : empAny.reportingManager || '—';
   const companyName = emp.company?.displayName || emp.company?.name || '';
 
   const formatAddress = (addr: any) => {
@@ -92,352 +142,429 @@ export default function MyProfilePage() {
       addr.district,
       addr.state,
       addr.country,
-      addr.postCode
+      addr.postCode,
     ].filter(Boolean);
     return parts.length > 0 ? parts.join(', ') : '—';
   };
 
-  const currentAddress = emp.contactInfo ? {
-    address: emp.contactInfo.currentAddress,
-    village: emp.contactInfo.currentVillage,
-    taluka: emp.contactInfo.currentTaluka,
-    city: emp.contactInfo.currentCity,
-    district: emp.contactInfo.currentDistrict,
-    state: emp.contactInfo.currentState,
-    country: emp.contactInfo.currentCountry,
-    postCode: emp.contactInfo.currentPostCode,
-  } : null;
+  const currentAddress = emp.contactInfo
+    ? {
+        address: emp.contactInfo.currentAddress,
+        village: emp.contactInfo.currentVillage,
+        taluka: emp.contactInfo.currentTaluka,
+        city: emp.contactInfo.currentCity,
+        district: emp.contactInfo.currentDistrict,
+        state: emp.contactInfo.currentState,
+        country: emp.contactInfo.currentCountry,
+        postCode: emp.contactInfo.currentPostCode,
+      }
+    : null;
 
-  const dobValue = (emp as any).dob || emp.personalInfo?.dob || null;
+  const dobValue = empAny.dob || emp.personalInfo?.dob || null;
 
-  const activeShift = (emp as any)?.shiftAssignment
+  const activeShift = empAny?.shiftAssignment
     ?.find((sa: any) => !sa.effectiveTo || new Date(sa.effectiveTo) > getServerNow())
     ?.shift;
   const shiftLabel = activeShift
-    ? `${activeShift.name || 'Shift'}${activeShift.startTime ? ` (${fmt24To12(activeShift.startTime)}${activeShift.endTime ? ' - ' + fmt24To12(activeShift.endTime) : ''})` : ''}`
+    ? `${activeShift.name || 'Shift'}${
+        activeShift.startTime
+          ? ` (${fmt24To12(activeShift.startTime)}${activeShift.endTime ? ' – ' + fmt24To12(activeShift.endTime) : ''})`
+          : ''
+      }`
     : '—';
 
-  const experienceData = emp.joiningDate ? (() => {
-    const start = new Date(emp.joiningDate);
-    const end = getServerNow();
-    let diff = end.getTime() - start.getTime();
-    if (diff < 0) return '0 Months';
-    const years = Math.floor(diff / (1000 * 60 * 60 * 24 * 365.25));
-    diff -= years * (1000 * 60 * 60 * 24 * 365.25);
-    const months = Math.floor(diff / (1000 * 60 * 60 * 24 * 30.4375));
-    return `${years > 0 ? years + ' Year(s) ' : ''}${months} Month(s)`;
-  })() : '—';
+  const experienceData = emp.joiningDate
+    ? (() => {
+        const start = new Date(emp.joiningDate);
+        const end = getServerNow();
+        let diff = end.getTime() - start.getTime();
+        if (diff < 0) return '0 Months';
+        const years = Math.floor(diff / (1000 * 60 * 60 * 24 * 365.25));
+        diff -= years * (1000 * 60 * 60 * 24 * 365.25);
+        const months = Math.floor(diff / (1000 * 60 * 60 * 24 * 30.4375));
+        return `${years > 0 ? years + (years === 1 ? ' Year ' : ' Years ') : ''}${months} ${months === 1 ? 'Month' : 'Months'}`;
+      })()
+    : '—';
+
+  const statusActive = (emp.status || 'active').toLowerCase() === 'active';
+
+  const tabs: { id: ProfileTab; label: string; icon: any }[] = [
+    { id: 'overview', label: 'Overview', icon: Briefcase },
+    { id: 'personal', label: 'Personal & Family', icon: User },
+    { id: 'contact', label: 'Contact & Address', icon: MapPin },
+    { id: 'statutory', label: 'Bank & Statutory', icon: Landmark },
+    { id: 'career', label: 'Career & Docs', icon: GraduationCap },
+  ];
+
+  const inputStyle = {
+    background: 'var(--surface-alt)',
+    borderColor: 'var(--border)',
+    color: 'var(--text-primary)',
+  };
 
   return (
-    <div className="page-container space-y-6 max-w-6xl animate-fade">
-      
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white font-display">
-            My Employee Passport
-          </h1>
-          <p className="text-xs text-slate-400 font-medium">
-            Secured corporate employee master identity & statutory record.
-          </p>
-        </div>
-        <button onClick={() => setIsEditModalOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-sm">
-          <Edit3 size={15} /> Edit Contact Info
-        </button>
-      </div>
-
-      {/* Corporate Passport ID Card Banner */}
-      <div 
-        className="relative overflow-hidden rounded-2xl p-6 md:p-8 shadow-md border border-indigo-950/20 text-white flex flex-col md:flex-row gap-6 items-center md:items-start group transition-all duration-300"
-        style={{
-          background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #311042 100%)'
-        }}
+    <div className="page-container max-w-6xl space-y-6 animate-fade">
+      {/* Header Identity Banner */}
+      <div
+        className="relative overflow-hidden rounded-2xl border p-6 sm:p-7 shadow-sm"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
       >
-        {/* Futuristic Grid / Mesh Accents */}
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-500/10 via-transparent to-transparent pointer-events-none" />
-        <div className="absolute inset-0 opacity-5 bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:14px_24px] pointer-events-none" />
+        <div
+          className="absolute -right-12 -top-12 h-52 w-52 rounded-full opacity-10 blur-2xl pointer-events-none"
+          style={{ background: 'var(--action-primary)' }}
+        />
 
-        {/* Profile Avatar Wrapper with Large Gradient Ring */}
-        <div className="relative shrink-0 group">
-          <div className="absolute -inset-1 rounded-3xl bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 opacity-75 blur-md group-hover:opacity-100 transition-opacity duration-300" />
-          <div className="relative w-32 h-32 md:w-36 md:h-36 rounded-3xl bg-slate-900 flex items-center justify-center text-white text-4xl md:text-5xl font-black font-display shadow-2xl shrink-0 select-none border-2 border-slate-700/60 overflow-hidden">
-            {emp.photoUrl ? (
-              <img
-                src={emp.photoUrl}
-                alt={`${emp.firstName} ${emp.lastName}`}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <span>{emp.firstName[0]}{emp.lastName?.[0] ?? ''}</span>
-            )}
+        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            <div
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl border-2 flex items-center justify-center text-3xl font-black overflow-hidden shrink-0 shadow-sm"
+              style={{
+                background: 'var(--surface-alt)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--action-primary)',
+              }}
+            >
+              {emp.photoUrl ? (
+                <img src={emp.photoUrl} alt={fullName} className="w-full h-full object-cover" />
+              ) : (
+                <span>{initials}</span>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl font-extrabold tracking-tight font-display" style={{ color: 'var(--text-primary)' }}>
+                  {fullName}
+                </h1>
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider border"
+                  style={{
+                    background: statusActive ? 'var(--success-bg)' : 'var(--warning-bg)',
+                    borderColor: statusActive ? 'var(--success-border)' : 'var(--warning-border)',
+                    color: statusActive ? 'var(--success-text)' : 'var(--warning-text)',
+                  }}
+                >
+                  <CheckCircle2 size={11} aria-hidden="true" />
+                  {emp.status || 'Active'}
+                </span>
+                {emp.employeeCode && (
+                  <span
+                    className="rounded-lg px-2 py-0.5 text-xs font-mono font-bold border"
+                    style={{
+                      background: 'var(--surface-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {emp.employeeCode}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="inline-flex items-center gap-1.5">
+                  <Briefcase size={14} aria-hidden="true" />
+                  {emp.designation?.title ?? 'Employee'}
+                </span>
+                <span className="opacity-40">•</span>
+                <span>{emp.department?.name ?? 'General'}</span>
+                {companyName && (
+                  <>
+                    <span className="opacity-40">•</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Building2 size={14} aria-hidden="true" />
+                      {companyName}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {emp.email && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Mail size={13} aria-hidden="true" />
+                    {emp.email}
+                  </span>
+                )}
+                {emp.contactInfo?.currentMobileNo && (
+                  <span className="inline-flex items-center gap-1.5 font-mono">
+                    <Phone size={13} aria-hidden="true" />
+                    {emp.contactInfo.currentMobileNo}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 self-start lg:self-center">
+            <button
+              type="button"
+              onClick={() => setIsEditModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer transition-opacity hover:opacity-90 shadow-sm"
+              style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
+            >
+              <Edit3 size={14} aria-hidden="true" />
+              Edit Contact Info
+            </button>
           </div>
         </div>
 
-        {/* Passport details */}
-        <div className="flex-1 text-center md:text-left space-y-4 relative z-10 w-full">
-          <div>
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
-              <h2 className="text-2xl font-black tracking-tight text-white font-display">
-                {emp.firstName} {emp.lastName}
-              </h2>
-              <span className="text-[9px] uppercase font-black tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                {emp.status}
-              </span>
-            </div>
-            <p className="text-sm font-bold text-slate-350 mt-1 flex items-center justify-center md:justify-start gap-1.5 flex-wrap">
-              <Building size={14} className="text-indigo-400" />
-              <span>{emp.designation?.title ?? 'Associate'}</span>
-              <span className="text-slate-500">•</span>
-              <span>{emp.department?.name ?? 'General'}</span>
-              {companyName && (
-                <>
-                  <span className="text-slate-500">•</span>
-                  <span className="flex items-center gap-1">
-                    <Landmark size={13} className="text-indigo-400" />
-                    {companyName}
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-800/80 text-left">
-            <div>
-              <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Employee Code</p>
-              <p className="text-xs font-mono font-bold text-slate-200 mt-1">{emp.employeeCode}</p>
-            </div>
-            <div>
-              <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Date of Joining</p>
-              <p className="text-xs font-bold text-slate-200 mt-1">
-                {emp.joiningDate ? new Date(emp.joiningDate).toLocaleDateString('en-IN') : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Tenure</p>
-              <p className="text-xs font-bold text-slate-200 mt-1">{experienceData}</p>
-            </div>
-            <div>
-              <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Work Location</p>
-              <p className="text-xs font-bold text-slate-200 mt-1">{(emp as any).branch?.name ?? 'HQ - Bangalore'}</p>
-            </div>
-
-          </div>
+        {/* Snapshot KPI Strip */}
+        <div
+          className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-5 border-t"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <InfoField
+            label="Date of Joining"
+            value={emp.joiningDate ? fmtDateShort(emp.joiningDate) : '—'}
+          />
+          <InfoField label="Tenure" value={experienceData} />
+          <InfoField label="Branch / Location" value={empAny.branch?.name ?? 'Head Office'} />
+          <InfoField label="Reporting Manager" value={managerName} />
         </div>
       </div>
 
-      {/* Interactive Tabs Menu */}
-      <div className="border-b border-slate-200 dark:border-slate-800 flex gap-1 overflow-x-auto shrink-0 pb-px">
-        {[
-          { id: 'overview', label: 'Corporate Overview', icon: Briefcase },
-          { id: 'personal', label: 'Personal & Dependents', icon: User },
-          { id: 'contact', label: 'Contact Registry', icon: MapPin },
-          { id: 'statutory', label: 'Statutory & Payroll', icon: Landmark }
-        ].map((tab) => {
+      {/* Tab Navigation */}
+      <div
+        role="tablist"
+        aria-label="Profile sections"
+        className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border p-1.5"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-5 py-3 text-xs font-bold border-b-2 transition-all duration-200 shrink-0 ${
-                active 
-                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-extrabold' 
-                  : 'border-transparent text-slate-450 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-all"
+              style={{
+                background: active ? 'var(--action-primary)' : 'transparent',
+                color: active ? 'var(--action-primary-text)' : 'var(--text-secondary)',
+              }}
             >
-              <Icon size={14} className={active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'} />
+              <Icon size={14} aria-hidden="true" />
               {tab.label}
             </button>
           );
         })}
       </div>
 
-      {/* Tab Panels */}
-      <div className="grid grid-cols-1 gap-6 animate-fade">
-
-        {activeTab === 'overview' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Professional Details */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <Briefcase size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Professional Details</span>
-              </h3>
-              <div className="grid grid-cols-2 gap-5">
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Company</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                    <Building size={14} className="text-indigo-500 dark:text-indigo-400" />
-                    {companyName || '—'}
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Designation</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.designation?.title ?? '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Department</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.department?.name ?? '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Reporting Manager</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{managerName}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Shift</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{shiftLabel}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Working Days / Week</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.workingDaysPerWeek ?? 5} Days</p>
-                </div>
-              </div>
+      {/* Overview Tab */}
+      {activeTab === 'overview' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <Briefcase size={15} aria-hidden="true" />
+              Employment & Organization
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <InfoField label="Company" value={companyName} />
+              <InfoField label="Designation" value={emp.designation?.title} />
+              <InfoField label="Department" value={emp.department?.name} />
+              <InfoField label="Reporting Manager" value={managerName} />
+              <InfoField label="Assigned Shift" value={shiftLabel} className="sm:col-span-2" />
+              <InfoField label="Working Days / Week" value={`${emp.workingDaysPerWeek ?? 5} Days`} />
+              <InfoField label="Grade / Category" value={empAny.grade || empAny.category} />
             </div>
+          </section>
 
-            {/* Employment Status Profile */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <Award size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Career Profile</span>
-              </h3>
-              <div className="grid grid-cols-2 gap-5">
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Joining Date</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    {emp.joiningDate ? new Date(emp.joiningDate).toLocaleDateString('en-IN') : '—'}
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Tenure</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{experienceData}</p>
-                </div>
-                <div className="space-y-1 col-span-2">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Official Email</span>
-                  <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 break-all">{emp.email}</p>
-                </div>
-              </div>
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <Clock size={15} aria-hidden="true" />
+              Work Identity & Schedule
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <InfoField label="Employee Code" value={emp.employeeCode} mono />
+              <InfoField
+                label="Joining Date"
+                value={emp.joiningDate ? fmtDateShort(emp.joiningDate) : '—'}
+              />
+              <InfoField label="Total Tenure" value={experienceData} />
+              <InfoField label="Probation Status" value={empAny.probation ? String(empAny.probation) : 'Confirmed'} />
+              <InfoField label="Official Email" value={emp.email} className="sm:col-span-2" highlight />
             </div>
+          </section>
+        </div>
+      )}
 
-          </div>
-        )}
-
-        {activeTab === 'personal' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Personal Info */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <User size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Bio Information</span>
-              </h3>
-              <div className="grid grid-cols-2 gap-5">
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Date of Birth</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    {dobValue ? new Date(dobValue).toLocaleDateString('en-IN') : '—'}
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Gender</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.personalInfo?.gender ?? '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Marital Status</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.personalInfo?.maritalStatus ?? '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Blood Group</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.personalInfo?.bloodGroup ?? '—'}</p>
-                </div>
-              </div>
+      {/* Personal & Family Tab */}
+      {activeTab === 'personal' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <User size={15} aria-hidden="true" />
+              Personal & Bio Information
+            </h2>
+            <div className="grid grid-cols-2 gap-3">
+              <InfoField label="Date of Birth" value={dobValue ? fmtDateShort(dobValue) : '—'} />
+              <InfoField label="Gender" value={emp.personalInfo?.gender} />
+              <InfoField label="Marital Status" value={emp.personalInfo?.maritalStatus} />
+              <InfoField label="Blood Group" value={emp.personalInfo?.bloodGroup} mono />
+              <InfoField label="Nationality" value={emp.personalInfo?.nationality} />
+              <InfoField label="Driving License" value={emp.personalInfo?.drivingLicenseNo} mono />
             </div>
+          </section>
 
-            {/* Family Dependents */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <Users size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Family / Dependents</span>
-              </h3>
-              {emp.familyMembers && emp.familyMembers.length > 0 ? (
-                <div className="space-y-3 max-h-48 overflow-y-auto pr-1">
-                  {emp.familyMembers.map((member: any, i: number) => (
-                    <div key={i} className="p-3 border border-slate-100 dark:border-slate-800/80 rounded-lg flex items-center justify-between text-xs bg-slate-50/50 dark:bg-slate-900/50">
-                      <div>
-                        <p className="font-bold text-slate-800 dark:text-slate-200">{member.name}</p>
-                        <p className="text-[10px] text-slate-400 mt-0.5">{member.relation} · DOB: {member.birthDate ? new Date(member.birthDate).toLocaleDateString('en-IN') : '—'}</p>
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <Users size={15} aria-hidden="true" />
+              Family & Dependents
+            </h2>
+            {emp.familyMembers && emp.familyMembers.length > 0 ? (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {emp.familyMembers.map((member: any, i: number) => (
+                  <div
+                    key={i}
+                    className="rounded-xl border px-4 py-3 flex items-center justify-between gap-3"
+                    style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+                  >
+                    <div>
+                      <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {member.name || '—'}
                       </div>
-                      <p className="font-mono text-slate-500">{member.mobile || '—'}</p>
+                      <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        {member.relation || 'Family'}
+                        {member.occupation ? ` · ${member.occupation}` : ''}
+                        {member.birthDate ? ` · DOB: ${fmtDateShort(member.birthDate)}` : ''}
+                      </div>
                     </div>
-                  ))}
-                </div>
+                    <span className="text-xs font-mono font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      {member.mobile || '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                className="rounded-xl border border-dashed py-10 text-center text-xs"
+                style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+              >
+                No family or dependent records on file.
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Contact & Address Tab */}
+      {activeTab === 'contact' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-5"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
+              <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-primary)' }}>
+                <Phone size={15} aria-hidden="true" />
+                Contact & Emergency Registry
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsEditModalOpen(true)}
+                className="text-xs font-bold hover:underline cursor-pointer"
+                style={{ color: 'var(--action-primary)' }}
+              >
+                Update
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <InfoField label="Mobile Number" value={emp.contactInfo?.currentMobileNo} mono />
+              <InfoField label="Alternate Phone" value={emp.contactInfo?.currentPhoneNo} mono />
+              <InfoField label="Personal Email" value={emp.contactInfo?.currentPersonalEmail} className="sm:col-span-2" />
+            </div>
+
+            <div className="pt-2 space-y-2.5">
+              <div className="text-[10px] font-bold uppercase tracking-widest opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                Emergency Contacts
+              </div>
+              {emp.emergencyContacts && emp.emergencyContacts.length > 0 ? (
+                emp.emergencyContacts.map((contact: any, i: number) => (
+                  <div
+                    key={i}
+                    className="rounded-xl border p-3.5 space-y-1"
+                    style={{
+                      background: 'var(--danger-bg)',
+                      borderColor: 'var(--danger-border)',
+                    }}
+                  >
+                    <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {contact.name}
+                    </div>
+                    {contact.address && (
+                      <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {contact.address}
+                      </div>
+                    )}
+                    <div className="text-xs font-mono font-semibold" style={{ color: 'var(--danger-text)' }}>
+                      Mobile: {contact.mobileNo || contact.phone || '—'}
+                      {contact.telNo ? ` · Tel: ${contact.telNo}` : ''}
+                    </div>
+                  </div>
+                ))
               ) : (
-                <p className="text-xs text-slate-400 py-6 text-center italic">No family details provided.</p>
+                <div
+                  className="rounded-xl border border-dashed py-6 text-center text-xs"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                >
+                  No emergency contacts listed.
+                </div>
               )}
             </div>
+          </section>
 
-          </div>
-        )}
-
-        {activeTab === 'contact' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Contact Details */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <Phone size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Contact Info</span>
-              </h3>
-              <div className="grid grid-cols-2 gap-5">
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Mobile Number</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.contactInfo?.currentMobileNo ?? '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Personal Email</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 break-all">{emp.contactInfo?.currentPersonalEmail ?? '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Alternate Phone</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.contactInfo?.currentPhoneNo ?? '—'}</p>
-                </div>
-              </div>
-
-              {/* Emergency Contacts */}
-              <div className="mt-5 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Emergency Registry</h4>
-                {emp.emergencyContacts && emp.emergencyContacts.length > 0 ? (
-                  emp.emergencyContacts.map((contact: any, i: number) => (
-                    <div key={i} className="p-3 bg-rose-500/5 dark:bg-rose-950/10 border border-rose-500/10 rounded-lg text-xs space-y-1">
-                      <p className="font-bold text-slate-800 dark:text-slate-200">{contact.name}</p>
-                      {contact.address && <p className="text-slate-500 mt-0.5">{contact.address}</p>}
-                      <p className="font-mono text-slate-600 dark:text-slate-400 mt-1">Mobile: {contact.mobileNo || '—'} · Tel: {contact.telNo || '—'}</p>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-slate-450 italic">No emergency contacts listed.</p>
-                )}
-              </div>
-            </div>
-
-            {/* Address Info */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-5">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <MapPin size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Addresses</span>
-              </h3>
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Current Address</span>
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-350 leading-relaxed bg-slate-50/50 dark:bg-slate-900/50 p-3 rounded-lg border border-slate-100 dark:border-slate-800">
-                    {emp.contactInfo ? formatAddress(currentAddress) : '—'}
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Permanent Address</span>
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-350 leading-relaxed bg-slate-50/50 dark:bg-slate-900/50 p-3 rounded-lg border border-slate-100 dark:border-slate-800">
-                    {emp.contactInfo?.isPermanentSameAsCurrent 
-                      ? 'Same as Current Address' 
-                      : (emp.contactInfo ? formatAddress({
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <MapPin size={15} aria-hidden="true" />
+              Residential Addresses
+            </h2>
+            <div className="space-y-4">
+              <InfoField
+                label="Current Address"
+                value={emp.contactInfo ? formatAddress(currentAddress) : '—'}
+              />
+              <InfoField
+                label="Permanent Address"
+                value={
+                  emp.contactInfo?.isPermanentSameAsCurrent
+                    ? 'Same as Current Address'
+                    : emp.contactInfo
+                      ? formatAddress({
                           address: emp.contactInfo.permanentAddress,
                           village: emp.contactInfo.permanentVillage,
                           taluka: emp.contactInfo.permanentTaluka,
@@ -445,133 +572,302 @@ export default function MyProfilePage() {
                           district: emp.contactInfo.permanentDistrict,
                           state: emp.contactInfo.permanentState,
                           country: emp.contactInfo.permanentCountry,
-                          postCode: emp.contactInfo.permanentPostCode
-                        }) : '—')}
-                  </p>
-                </div>
-              </div>
+                          postCode: emp.contactInfo.permanentPostCode,
+                        })
+                      : '—'
+                }
+              />
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Bank & Statutory Tab */}
+      {activeTab === 'statutory' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <Landmark size={15} aria-hidden="true" />
+              Payment & Bank Details
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <InfoField label="Payment Method" value={emp.paymentInfo?.paymentMethod} />
+              <InfoField label="Account Type" value={emp.paymentInfo?.accountType} />
+              <InfoField
+                label="Account Number"
+                value={emp.paymentInfo?.accountNo || empAny.bankAccountNumber}
+                mono
+              />
+              <InfoField
+                label="IFSC Code"
+                value={emp.paymentInfo?.ifscCode || emp.bankIfsc}
+                mono
+              />
+              <InfoField label="Bank Name" value={emp.paymentInfo?.bankName} />
+              <InfoField label="Branch Name" value={emp.paymentInfo?.branchName} />
+            </div>
+          </section>
+
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
+              <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-primary)' }}>
+                <ShieldCheck size={15} aria-hidden="true" />
+                Statutory & Compliance
+              </h2>
+              {!isEditCompliance && (
+                <button
+                  type="button"
+                  onClick={startEditCompliance}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold cursor-pointer hover:opacity-80"
+                  style={{
+                    background: 'var(--surface-alt)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--action-primary)',
+                  }}
+                >
+                  <Edit3 size={12} aria-hidden="true" />
+                  Edit IDs
+                </button>
+              )}
             </div>
 
-          </div>
-        )}
-
-        {activeTab === 'statutory' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Financial and Payment Details */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3 uppercase tracking-wider">
-                <Landmark size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>Payment & Bank Details</span>
-              </h3>
-              <div className="grid grid-cols-2 gap-5">
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Account Number</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.paymentInfo?.accountNo || (emp as any).bankAccountNumber || '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">IFSC Code</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.paymentInfo?.ifscCode || emp.bankIfsc || '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Bank Name</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.paymentInfo?.bankName || '—'}</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Branch Name</span>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{emp.paymentInfo?.branchName || '—'}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Statutory Compliance IDs */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-3">
-                <h3 className="text-xs font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2 uppercase tracking-wider">
-                  <ShieldCheck size={15} className="text-indigo-600 dark:text-indigo-400" />
-                  <span>Statutory & Compliance</span>
-                </h3>
-                {!isEditCompliance && (
-                  <button
-                    onClick={startEditCompliance}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 rounded-lg transition-colors"
-                  >
-                    <Edit3 size={12} />
-                    Edit
-                  </button>
-                )}
-              </div>
-              {isEditCompliance ? (
-                <div className="space-y-3">
-                  {([
+            {isEditCompliance ? (
+              <div className="space-y-3">
+                {(
+                  [
                     ['uan', 'Universal Account No (UAN)'],
                     ['pfNumber', 'PF Number'],
                     ['esic', 'ESIC Number'],
                     ['pan', 'PAN Card No'],
                     ['aadhaar', 'Aadhaar Card No'],
-                  ] as const).map(([key, label]) => (
-                    <div key={key}>
-                      <label className="block text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1">{label}</label>
-                      <input
-                        type="text"
-                        value={complianceDraft[key]}
-                        onChange={(e) => setComplianceDraft((d) => ({ ...d, [key]: e.target.value }))}
-                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500/60 transition-colors"
-                      />
-                    </div>
-                  ))}
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      onClick={() => setIsEditCompliance(false)}
-                      className="px-4 py-2 text-xs font-bold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={() => complianceMutation.mutate()}
-                      disabled={complianceMutation.isPending}
-                      className="px-4 py-2 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors text-xs font-bold disabled:opacity-50"
-                    >
-                      {complianceMutation.isPending ? 'Saving…' : 'Save'}
-                    </button>
-                  </div>
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="block space-y-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                      {label}
+                    </span>
+                    <input
+                      type="text"
+                      value={complianceDraft[key]}
+                      onChange={(e) => setComplianceDraft((d) => ({ ...d, [key]: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none"
+                      style={inputStyle}
+                    />
+                  </label>
+                ))}
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditCompliance(false)}
+                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+                    style={{
+                      background: 'var(--surface-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <X size={13} aria-hidden="true" />
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => complianceMutation.mutate()}
+                    disabled={complianceMutation.isPending}
+                    className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                    style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
+                  >
+                    {complianceMutation.isPending ? 'Saving…' : 'Save Changes'}
+                  </button>
                 </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-5">
-                  <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Universal Account No (UAN)</span>
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.uan || emp.adminInfo?.uan || '—'}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">PF Number</span>
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.pfNumber || emp.adminInfo?.pfNo || '—'}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">ESIC Number</span>
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.esic || emp.adminInfo?.esiNo || '—'}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">PAN Card No</span>
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.pan || '—'}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Aadhaar Card No</span>
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 font-mono">{emp.aadhaar || '—'}</p>
-                  </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <InfoField label="Universal Account No (UAN)" value={emp.uan || emp.adminInfo?.uan} mono />
+                <InfoField label="PF Number" value={emp.pfNumber || emp.adminInfo?.pfNo} mono />
+                <InfoField label="ESIC Number" value={emp.esic || emp.adminInfo?.esiNo} mono />
+                <InfoField label="PAN Card No" value={emp.pan} mono />
+                <InfoField label="Aadhaar Card No" value={emp.aadhaar || emp.adminInfo?.aadhaarCardNo} mono className="sm:col-span-2" />
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Career & Docs Tab */}
+      {activeTab === 'career' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <Award size={15} aria-hidden="true" />
+              Prior Experience & Education
+            </h2>
+
+            <div className="space-y-4">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider mb-2 opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                  Work Experience
                 </div>
-              )}
+                {empAny.experiences?.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {empAny.experiences.map((exp: any, i: number) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border p-3.5"
+                        style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                          {exp.designation || 'Role'} — {exp.organization}
+                        </div>
+                        <div className="text-xs mt-1 flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                          <Calendar size={12} aria-hidden="true" />
+                          {exp.startDate ? fmtDateShort(exp.startDate) : '—'} to {exp.endDate ? fmtDateShort(exp.endDate) : '—'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs italic" style={{ color: 'var(--text-secondary)' }}>
+                    No prior work experience added.
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+                <div className="text-[10px] font-bold uppercase tracking-wider mb-2 opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                  Qualifications
+                </div>
+                {empAny.qualifications?.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {empAny.qualifications.map((q: any, i: number) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border p-3.5 flex items-center justify-between gap-3"
+                        style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+                      >
+                        <div>
+                          <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                            {q.qualification}
+                          </div>
+                          <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                            {q.boardUniversity || q.schoolCollege || '—'}
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono font-bold" style={{ color: 'var(--text-secondary)' }}>
+                          {q.passingYear || q.score || '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs italic" style={{ color: 'var(--text-secondary)' }}>
+                    No academic qualifications listed.
+                  </p>
+                )}
+              </div>
             </div>
+          </section>
 
-          </div>
-        )}
+          <section
+            className="rounded-2xl border p-6 shadow-sm space-y-4"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+          >
+            <h2
+              className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider pb-3 border-b"
+              style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+            >
+              <FileText size={15} aria-hidden="true" />
+              Certifications & Documents
+            </h2>
 
-      </div>
+            <div className="space-y-4">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider mb-2 opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                  Certifications
+                </div>
+                {empAny.certifications?.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {empAny.certifications.map((c: any, i: number) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border p-3.5 flex items-center justify-between gap-3"
+                        style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="flex items-center gap-2">
+                          <BadgeCheck size={16} style={{ color: 'var(--action-primary)' }} aria-hidden="true" />
+                          <div>
+                            <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                              {c.certification}
+                            </div>
+                            <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                              {c.certifiedBy}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono" style={{ color: 'var(--text-secondary)' }}>
+                          {c.year || '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs italic" style={{ color: 'var(--text-secondary)' }}>
+                    No certifications recorded.
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+                <div className="text-[10px] font-bold uppercase tracking-wider mb-2 opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                  Documents on File
+                </div>
+                {empAny.documentInfos?.length > 0 ? (
+                  <div className="space-y-2">
+                    {empAny.documentInfos.map((d: any, i: number) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-xs"
+                        style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+                      >
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {d.documentName}
+                        </span>
+                        <span className="font-mono truncate max-w-[180px]" style={{ color: 'var(--text-secondary)' }}>
+                          {d.documentFile || 'Attached'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs italic" style={{ color: 'var(--text-secondary)' }}>
+                    No documents attached.
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
 
       {isEditModalOpen && emp && (
-        <EditProfileModal 
-          isOpen={isEditModalOpen} 
-          onClose={() => setIsEditModalOpen(false)} 
-          employee={emp as any} 
+        <EditProfileModal
+          isOpen={isEditModalOpen}
+          onClose={() => setIsEditModalOpen(false)}
+          employee={emp as any}
         />
       )}
     </div>
