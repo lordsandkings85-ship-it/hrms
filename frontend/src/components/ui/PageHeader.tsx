@@ -7,7 +7,7 @@ export function PageHeader({
   icon: Icon,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   actions?: ReactNode;
   icon?: React.ElementType;
 }) {

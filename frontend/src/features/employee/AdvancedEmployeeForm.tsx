@@ -27,6 +27,11 @@ import { employeesApi, organizationApi } from '../../api/client';
 import { useToast } from '../../components/ui/ToastProvider';
 import { getServerNow } from '../../utils/serverTime';
 import { AvatarAdjustmentModal } from '../../components/ui/AvatarAdjustmentModal';
+import {
+  DirectionalSlideContainer,
+  ExpandButton,
+  NumberCounter,
+} from '../../components/ui/MotionPrimitives';
 
 interface AdvancedEmployeeFormProps {
   onClose: () => void;
@@ -247,6 +252,7 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
   const [activeTab, setActiveTab] = useState('Contact');
   const [saving, setSaving] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  const [showSecondaryOrg, setShowSecondaryOrg] = useState(false);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [adjustImageSrc, setAdjustImageSrc] = useState<string | null>(null);
 
@@ -1921,6 +1927,32 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
   const { years: expYears, months: expMonths } = calculateExperience(formData.joiningDate);
   const fullName = `${formData.firstName || ''} ${formData.lastName || ''}`.trim();
   const isEditMode = Boolean(initialData?.id);
+  const activeTabIndex = Math.max(0, TABS.findIndex((t) => t.key === activeTab));
+
+  const tabCounts: Record<string, number> = {
+    Family: formData.familyMembers?.filter((f: any) => f.relation || f.name).length || 0,
+    Emergency: formData.emergencyContacts?.filter((ec: any) => ec.name || ec.mobileNo).length || 0,
+    Experience: formData.experiences?.length || 0,
+    Qualification: formData.qualifications?.length || 0,
+    Certificate: formData.certifications?.length || 0,
+    Document: formData.documentInfos?.length || 0,
+    Immigration: formData.immigrations?.length || 0,
+  };
+
+  const TAB_COLORS: Record<string, string> = {
+    Contact: '#059669',
+    Payment: '#0284C7',
+    Admin: '#7C3AED',
+    Personal: '#D97706',
+    Family: '#E11D48',
+    Emergency: '#E11D48',
+    Experience: '#0284C7',
+    WeekOff: '#059669',
+    Qualification: '#7C3AED',
+    Certificate: '#D97706',
+    Document: '#0284C7',
+    Immigration: '#059669',
+  };
 
   return (
     <div className="space-y-6">
@@ -1980,9 +2012,9 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
                 onClick={() => navigate(`/employees/${initialData.id}/salary-structure`)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer hover:opacity-90"
                 style={{
-                  background: 'var(--surface-alt)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-primary)',
+                  background: 'rgba(14,165,233,0.12)',
+                  borderColor: 'rgba(14,165,233,0.3)',
+                  color: '#0284C7',
                 }}
               >
                 <Banknote size={14} aria-hidden="true" />
@@ -2023,7 +2055,7 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
               form="master-form"
               disabled={saving}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer shadow-sm hover:opacity-90 disabled:opacity-50"
-              style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
+              style={{ background: '#059669', color: '#FFFFFF' }}
             >
               <Save size={14} aria-hidden="true" />
               {saving ? 'Saving…' : isEditMode ? 'Save Changes' : 'Create Employee'}
@@ -2180,8 +2212,8 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
                   />
                   Mark as Ex-Employee
                 </label>
-                <span className="text-xs font-mono font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  {expYears}y {expMonths}m tenure
+                <span className="text-xs font-mono font-semibold" style={{ color: '#059669' }}>
+                  <NumberCounter value={expYears} />y <NumberCounter value={expMonths} />m tenure
                 </span>
               </div>
             </div>
@@ -2328,136 +2360,155 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
                 onChange={(e) => updateRoot('reportingManager', e.target.value)}
               />
             </Field>
-            <Field label="Reporting Manager 2">
-              <input
-                type="text"
-                placeholder="Employee Code or Name"
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.reportingManager2 || ''}
-                onChange={(e) => updateRoot('reportingManager2', e.target.value)}
+            <div className="md:col-span-2 lg:col-span-3 flex items-end justify-between gap-2">
+              <div className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Optional sub-departments, grade, secondary manager, and probation controls
+              </div>
+              <ExpandButton
+                expanded={showSecondaryOrg}
+                onClick={() => setShowSecondaryOrg((s) => !s)}
+                labelCollapsed="More Assignment Fields"
+                labelExpanded="Hide Extra Fields"
+                tone="violet"
               />
-            </Field>
-            <Field label="Category">
-              <select
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.category || ''}
-                onChange={(e) => updateRoot('category', e.target.value)}
-              >
-                <option value="">Staff</option>
-              </select>
-            </Field>
-            <Field label="Grade / Cadre">
-              <select
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.grade || ''}
-                onChange={(e) => updateRoot('grade', e.target.value)}
-              >
-                <option value="">NA</option>
-              </select>
-            </Field>
-            <Field label="Sub Department">
-              <select
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.subDepartment || ''}
-                onChange={(e) => updateRoot('subDepartment', e.target.value)}
-              >
-                <option value="">NA</option>
-              </select>
-            </Field>
-            <Field label="Sub Department 1">
-              <select
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.subDepartment1 || ''}
-                onChange={(e) => updateRoot('subDepartment1', e.target.value)}
-              >
-                <option value="">NA</option>
-              </select>
-            </Field>
-            <Field label="Sub Department 2">
-              <select
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.subDepartment2 || ''}
-                onChange={(e) => updateRoot('subDepartment2', e.target.value)}
-              >
-                <option value="">NA</option>
-              </select>
-            </Field>
-            <Field label="Sub Category">
-              <select
-                className={INPUT_CLS}
-                style={INPUT_STYLE}
-                value={formData.subCategory || ''}
-                onChange={(e) => updateRoot('subCategory', e.target.value)}
-              >
-                <option value="">NA</option>
-              </select>
-            </Field>
-            <div className="md:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-3 pt-1">
-              <label
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
-                style={{
-                  background: 'var(--surface-alt)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={Boolean(formData.probation)}
-                  onChange={(e) => updateRoot('probation', e.target.checked)}
-                  className="h-4 w-4 accent-emerald-700"
-                />
-                Probation Period Active
-              </label>
-              <button
-                type="button"
-                onClick={() => setManageOpen((o) => !o)}
-                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer"
-                style={{
-                  background: 'var(--surface-alt)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--action-primary)',
-                }}
-              >
-                Manage Probation
-              </button>
-              {manageOpen && (
-                <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span>Status: {formData.probation ? 'On probation' : 'Not on probation'}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateRoot('probation', true);
-                      setManageOpen(false);
-                    }}
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
-                    style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
-                  >
-                    Start Probation
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateRoot('probation', false);
-                      setManageOpen(false);
-                    }}
-                    className="px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer"
-                    style={{
-                      background: 'var(--surface)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    End Probation
-                  </button>
+            </div>
+
+            <div className="md:col-span-2 lg:col-span-4 expandable-grid" data-expanded={showSecondaryOrg ? 'true' : 'false'}>
+              <div className="expandable-inner">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+                  <Field label="Reporting Manager 2">
+                    <input
+                      type="text"
+                      placeholder="Employee Code or Name"
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.reportingManager2 || ''}
+                      onChange={(e) => updateRoot('reportingManager2', e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Category">
+                    <select
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.category || ''}
+                      onChange={(e) => updateRoot('category', e.target.value)}
+                    >
+                      <option value="">Staff</option>
+                    </select>
+                  </Field>
+                  <Field label="Grade / Cadre">
+                    <select
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.grade || ''}
+                      onChange={(e) => updateRoot('grade', e.target.value)}
+                    >
+                      <option value="">NA</option>
+                    </select>
+                  </Field>
+                  <Field label="Sub Department">
+                    <select
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.subDepartment || ''}
+                      onChange={(e) => updateRoot('subDepartment', e.target.value)}
+                    >
+                      <option value="">NA</option>
+                    </select>
+                  </Field>
+                  <Field label="Sub Department 1">
+                    <select
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.subDepartment1 || ''}
+                      onChange={(e) => updateRoot('subDepartment1', e.target.value)}
+                    >
+                      <option value="">NA</option>
+                    </select>
+                  </Field>
+                  <Field label="Sub Department 2">
+                    <select
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.subDepartment2 || ''}
+                      onChange={(e) => updateRoot('subDepartment2', e.target.value)}
+                    >
+                      <option value="">NA</option>
+                    </select>
+                  </Field>
+                  <Field label="Sub Category">
+                    <select
+                      className={INPUT_CLS}
+                      style={INPUT_STYLE}
+                      value={formData.subCategory || ''}
+                      onChange={(e) => updateRoot('subCategory', e.target.value)}
+                    >
+                      <option value="">NA</option>
+                    </select>
+                  </Field>
+                  <div className="md:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-3 pt-1">
+                    <label
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
+                      style={{
+                        background: 'var(--surface-alt)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.probation)}
+                        onChange={(e) => updateRoot('probation', e.target.checked)}
+                        className="h-4 w-4 accent-emerald-700"
+                      />
+                      Probation Period Active
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setManageOpen((o) => !o)}
+                      className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+                      style={{
+                        background: 'var(--surface-alt)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--action-primary)',
+                      }}
+                    >
+                      Manage Probation
+                    </button>
+                    {manageOpen && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        <span>Status: {formData.probation ? 'On probation' : 'Not on probation'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateRoot('probation', true);
+                            setManageOpen(false);
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
+                          style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
+                        >
+                          Start Probation
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateRoot('probation', false);
+                            setManageOpen(false);
+                          }}
+                          className="px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer"
+                          style={{
+                            background: 'var(--surface)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          End Probation
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
           </div>
         </form>
@@ -2475,6 +2526,8 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.key;
+            const accent = TAB_COLORS[tab.key] || '#059669';
+            const count = tabCounts[tab.key];
             return (
               <button
                 key={tab.key}
@@ -2482,19 +2535,34 @@ export default function AdvancedEmployeeForm({ onClose, initialData }: AdvancedE
                 onClick={() => setActiveTab(tab.key)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-all"
                 style={{
-                  background: active ? 'var(--action-primary)' : 'transparent',
-                  color: active ? 'var(--action-primary-text)' : 'var(--text-secondary)',
+                  background: active ? accent : 'transparent',
+                  color: active ? '#FFFFFF' : 'var(--text-secondary)',
                 }}
               >
                 <Icon size={13} aria-hidden="true" />
-                {tab.label}
+                <span>{tab.label}</span>
+                {count !== undefined && count > 0 && (
+                  <span
+                    className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
+                    style={{
+                      background: active ? 'rgba(255,255,255,0.22)' : 'var(--surface)',
+                      color: active ? '#FFFFFF' : accent,
+                    }}
+                  >
+                    <NumberCounter value={count} duration={340} />
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
         <form onSubmit={(e) => e.preventDefault()} className="flex flex-col">
-          <div className="p-5 sm:p-6">{renderTabContent()}</div>
+          <div className="p-5 sm:p-6">
+            <DirectionalSlideContainer slideKey={activeTab} orderIndex={activeTabIndex}>
+              {renderTabContent()}
+            </DirectionalSlideContainer>
+          </div>
 
           <div
             className="px-5 sm:px-6 py-4 flex justify-end gap-2.5 border-t"

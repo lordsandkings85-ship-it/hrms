@@ -6,6 +6,7 @@ import { useAuthStore } from './store/useAuthStore';
 import { authApi } from './api/client';
 import { FullPageSpinner } from './components/ui/Spinner';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { TapIndicatorEffect } from './components/ui/MotionPrimitives';
 import { isAdminRole, isSuperAdminRole } from './navigation/permissions';
 
 // ── Lazy route imports (code splitting per page) ─────────────────
@@ -198,7 +199,9 @@ function Protected({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <TapIndicatorEffect />
+      <Routes>
       <Route path="/login" element={
         <Suspense fallback={<FullPageSpinner />}>
           <LoginPage />
@@ -405,6 +408,7 @@ export default function App() {
         ))}
         <Route path="*" element={<NotFoundPage />} />
       </Route>
-    </Routes>
+      </Routes>
+    </>
   );
 }

@@ -1,14 +1,16 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight,
-  Search, SlidersHorizontal, Trash2, Download, X,
+  Search, SlidersHorizontal, Download, X,
 } from 'lucide-react';
+import { useAnimatedSort } from './MotionPrimitives';
 
 export interface Column<T> {
   key: keyof T | string;
   header: string | React.ReactNode;
   render?: (row: T) => React.ReactNode;
   sortable?: boolean;
+  sortValue?: (row: T) => string | number;
   width?: string;
 }
 
@@ -88,15 +90,24 @@ export function DataTable<T extends object>({
   }, [data, search, columns]);
 
   // Sort
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const sorted = useMemo(() => {
     if (!sortKey || !sortDir) return filtered;
+    const colDef = columns.find((c) => String(c.key) === sortKey);
     return [...filtered].sort((a, b) => {
-      const av = (a as Record<string, unknown>)[sortKey] as string;
-      const bv = (b as Record<string, unknown>)[sortKey] as string;
+      const av = colDef?.sortValue
+        ? colDef.sortValue(a)
+        : ((a as Record<string, unknown>)[sortKey] as string | number);
+      const bv = colDef?.sortValue
+        ? colDef.sortValue(b)
+        : ((b as Record<string, unknown>)[sortKey] as string | number);
+      if (typeof av === 'number' && typeof bv === 'number') {
+        return sortDir === 'asc' ? av - bv : bv - av;
+      }
       const cmp = String(av ?? '').localeCompare(String(bv ?? ''), undefined, { numeric: true });
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [filtered, sortKey, sortDir]);
+  }, [filtered, sortKey, sortDir, columns]);
 
   // Paginate
   const isServer = serverPagination;
@@ -112,6 +123,8 @@ export function DataTable<T extends object>({
     ? activeData 
     : sorted.slice((page - 1) * pageSize, page * pageSize);
 
+  const { capturePositions } = useAnimatedSort(tbodyRef, [sortKey, sortDir, activePage, search]);
+
   useEffect(() => { 
     if (!isServer) setPage(1); 
   }, [search, sortKey, sortDir, isServer]);
@@ -122,6 +135,7 @@ export function DataTable<T extends object>({
   };
 
   const toggleSort = (key: string) => {
+    capturePositions();
     if (sortKey !== key) { setSortKey(key); setSortDir('asc'); return; }
     if (sortDir === 'asc') { setSortDir('desc'); return; }
     setSortKey(null); setSortDir(null);
@@ -178,11 +192,19 @@ export function DataTable<T extends object>({
 
   const SortIcon = ({ col }: { col: Column<T> }) => {
     if (!col.sortable) return null;
-    const key = col.key as string;
-    if (sortKey !== key) return <ChevronsUpDown size={12} className="text-muted/40 ml-1" />;
-    return sortDir === 'asc'
-      ? <ChevronUp size={12} className="text-action-primary ml-1" />
-      : <ChevronDown size={12} className="text-action-primary ml-1" />;
+    const key = String(col.key);
+    const active = sortKey === key;
+    if (!active) return <ChevronsUpDown size={12} className="opacity-35 ml-1 transition-opacity group-hover:opacity-70" aria-hidden="true" />;
+    return (
+      <span
+        className="inline-flex items-center justify-center w-4 h-4 rounded ml-1 transition-transform duration-200"
+        style={{ background: 'var(--action-primary)', color: 'var(--action-primary-text)' }}
+      >
+        {sortDir === 'asc'
+          ? <ChevronUp size={11} aria-hidden="true" />
+          : <ChevronDown size={11} aria-hidden="true" />}
+      </span>
+    );
   };
 
   return (
@@ -283,7 +305,7 @@ export function DataTable<T extends object>({
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={tbodyRef}>
             {loading
               ? Array.from({ length: SKELETON_ROWS }).map((_, i) => (
                   <SkeletonRow key={i} cols={columns.length} />
@@ -305,6 +327,7 @@ export function DataTable<T extends object>({
                 return (
                   <tr
                     key={id}
+                    data-flip-id={id}
                     onClick={() => onRowClick?.(row)}
                     className={`transition-colors ${onRowClick ? 'cursor-pointer hover:bg-surface-hover' : ''} ${selected.has(id) ? 'bg-action-primary/5 dark:bg-white/5' : ''} ${rowClassName?.(row) || ''}`}
                   >

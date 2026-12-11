@@ -1,4 +1,5 @@
 import { useLocation, useNavigate } from 'react-router-dom';
+import { DirectionalSlideContainer } from '../../../components/ui/MotionPrimitives';
 import {
   Award,
   BadgeIndianRupee,
@@ -194,6 +195,8 @@ export default function PayrollAdminPage() {
     return null;
   }
 
+  const activeIndex = TABS.findIndex((t) => t.key === activeMeta.key);
+
   return (
     <div className="page-container max-w-[1600px] space-y-5">
       {/* Header & Workflow Switcher Card */}
@@ -255,7 +258,9 @@ export default function PayrollAdminPage() {
             ).map((g) => {
               const GIcon = g.icon;
               const isCurrentGroup = activeMeta.group === g.group;
-              return (
+              const activeIndex = TABS.findIndex((t) => t.key === activeMeta.key);
+
+  return (
                 <button
                   key={g.group}
                   type="button"
@@ -285,7 +290,9 @@ export default function PayrollAdminPage() {
           {groupTabs.map((t) => {
             const TabIcon = t.icon;
             const active = activeMeta.key === t.key;
-            return (
+            const activeIndex = TABS.findIndex((t) => t.key === activeMeta.key);
+
+  return (
               <button
                 key={t.key}
                 type="button"
@@ -308,7 +315,9 @@ export default function PayrollAdminPage() {
       </div>
 
       {/* Active Section Content */}
-      <div>{content[activeMeta.key]}</div>
+      <DirectionalSlideContainer slideKey={activeMeta.key} orderIndex={activeIndex >= 0 ? activeIndex : 0}>
+        {content[activeMeta.key]}
+      </DirectionalSlideContainer>
     </div>
   );
 }

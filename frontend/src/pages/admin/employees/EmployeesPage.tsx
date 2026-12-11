@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -13,7 +16,6 @@ import {
   MoreVertical,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   Trash2,
   Upload,
   UserCheck,
@@ -31,6 +33,7 @@ import ResetPasswordModal from '../../../components/ResetPasswordModal';
 import { Modal } from '../../../components/ui/Modal';
 import { Spinner } from '../../../components/ui/Spinner';
 import { EmptyState } from '../../../components/ui/EmptyState';
+import { NumberCounter, ExpandButton, useAnimatedSort } from '../../../components/ui/MotionPrimitives';
 import { useToast } from '../../../components/ui/ToastProvider';
 import { downloadHtmlDoc } from '../../../utils/htmlDoc';
 import { fmtDateShort, fmtDateTime } from '../../../utils/formatDate';
@@ -194,6 +197,9 @@ export default function EmployeesPage() {
   const [resetPasswordFor, setResetPasswordFor] = useState<{ id: string; name: string; email: string } | null>(null);
   const [confirmDeleteEmp, setConfirmDeleteEmp] = useState<{ id: string; name: string; code: string } | null>(null);
   const [openActionMenu, setOpenActionMenu] = useState<string | null>(null);
+  const [sortField, setSortField] = useState<'name' | 'department' | 'company' | 'joiningDate' | 'status' | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc' | null>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
 
   const queryClient = useQueryClient();
   const { error: toastError, success: toastSuccess } = useToast();
@@ -289,7 +295,7 @@ export default function EmployeesPage() {
 
   const filteredEmployees = useMemo(() => {
     const items = data?.items ?? [];
-    return items.filter((emp: any) => {
+    const base = items.filter((emp: any) => {
       if (departmentFilter && emp.department?.name !== departmentFilter) return false;
       if (branchFilter && emp.branch?.name !== branchFilter) return false;
       if (loginFilter !== 'all') {
@@ -300,7 +306,50 @@ export default function EmployeesPage() {
       }
       return true;
     });
-  }, [data?.items, departmentFilter, branchFilter, loginFilter, loginMap]);
+    if (!sortField || !sortDir) return base;
+    return [...base].sort((a: any, b: any) => {
+      let av: string | number = '';
+      let bv: string | number = '';
+      if (sortField === 'name') {
+        av = `${a.firstName || ''} ${a.lastName || ''}`.trim();
+        bv = `${b.firstName || ''} ${b.lastName || ''}`.trim();
+      } else if (sortField === 'department') {
+        av = a.department?.name || '';
+        bv = b.department?.name || '';
+      } else if (sortField === 'company') {
+        av = a.company?.displayName || a.company?.name || '';
+        bv = b.company?.displayName || b.company?.name || '';
+      } else if (sortField === 'joiningDate') {
+        av = a.joiningDate ? new Date(a.joiningDate).getTime() : 0;
+        bv = b.joiningDate ? new Date(b.joiningDate).getTime() : 0;
+      } else if (sortField === 'status') {
+        av = a.status || 'active';
+        bv = b.status || 'active';
+      }
+      if (typeof av === 'number' && typeof bv === 'number') {
+        return sortDir === 'asc' ? av - bv : bv - av;
+      }
+      const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true });
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [data?.items, departmentFilter, branchFilter, loginFilter, loginMap, sortField, sortDir]);
+
+  const { capturePositions } = useAnimatedSort(tbodyRef, [sortField, sortDir, page, statusTab]);
+
+  const toggleSort = (field: 'name' | 'department' | 'company' | 'joiningDate' | 'status') => {
+    capturePositions();
+    if (sortField !== field) {
+      setSortField(field);
+      setSortDir('asc');
+      return;
+    }
+    if (sortDir === 'asc') {
+      setSortDir('desc');
+      return;
+    }
+    setSortField(null);
+    setSortDir(null);
+  };
 
   const summary = useMemo(() => {
     const items = data?.items ?? [];
@@ -517,17 +566,18 @@ export default function EmployeesPage() {
                   setStatusTab('All');
                   setPage(1);
                 }}
-                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-colors"
+                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all"
                 style={{
-                  background: statusTab === 'All' ? 'var(--surface-active)' : 'var(--surface-alt)',
-                  borderColor: statusTab === 'All' ? 'var(--border-strong)' : 'var(--border)',
+                  background: statusTab === 'All' ? 'rgba(16,185,129,0.10)' : 'var(--surface-alt)',
+                  borderColor: statusTab === 'All' ? 'rgba(16,185,129,0.35)' : 'var(--border)',
+                  boxShadow: statusTab === 'All' ? 'inset 3px 0 0 #059669' : undefined,
                 }}
               >
                 <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
                   Total Employees
                 </div>
                 <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                  {summary.totalInView}
+                  <NumberCounter value={summary.totalInView} />
                 </div>
               </button>
 
@@ -537,17 +587,24 @@ export default function EmployeesPage() {
                   setStatusTab('active');
                   setPage(1);
                 }}
-                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-colors"
+                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all"
                 style={{
-                  background: statusTab === 'active' ? 'var(--surface-active)' : 'var(--surface-alt)',
-                  borderColor: statusTab === 'active' ? 'var(--border-strong)' : 'var(--border)',
+                  background: statusTab === 'active' ? 'rgba(14,165,233,0.10)' : 'var(--surface-alt)',
+                  borderColor: statusTab === 'active' ? 'rgba(14,165,233,0.35)' : 'var(--border)',
+                  boxShadow: statusTab === 'active' ? 'inset 3px 0 0 #0284C7' : undefined,
                 }}
               >
                 <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
                   Active Staff
                 </div>
                 <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--success-text, #059669)' }}>
-                  {statusTab === 'All' ? summary.activeCount : statusTab === 'active' ? summary.totalInView : '—'}
+                  {statusTab === 'All' ? (
+                    <NumberCounter value={summary.activeCount} />
+                  ) : statusTab === 'active' ? (
+                    <NumberCounter value={summary.totalInView} />
+                  ) : (
+                    '—'
+                  )}
                 </div>
               </button>
 
@@ -557,29 +614,39 @@ export default function EmployeesPage() {
                   setStatusTab('ex-employee');
                   setPage(1);
                 }}
-                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-colors"
+                className="text-left rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all"
                 style={{
-                  background: statusTab === 'ex-employee' ? 'var(--surface-active)' : 'var(--surface-alt)',
-                  borderColor: statusTab === 'ex-employee' ? 'var(--border-strong)' : 'var(--border)',
+                  background: statusTab === 'ex-employee' ? 'rgba(245,158,11,0.12)' : 'var(--surface-alt)',
+                  borderColor: statusTab === 'ex-employee' ? 'rgba(245,158,11,0.38)' : 'var(--border)',
+                  boxShadow: statusTab === 'ex-employee' ? 'inset 3px 0 0 #D97706' : undefined,
                 }}
               >
                 <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
                   Ex-Employees
                 </div>
                 <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--warning-text, #D97706)' }}>
-                  {statusTab === 'All' ? summary.exCount : statusTab === 'ex-employee' ? summary.totalInView : '—'}
+                  {statusTab === 'All' ? (
+                    <NumberCounter value={summary.exCount} />
+                  ) : statusTab === 'ex-employee' ? (
+                    <NumberCounter value={summary.totalInView} />
+                  ) : (
+                    '—'
+                  )}
                 </div>
               </button>
 
               <div
                 className="rounded-xl px-3.5 py-2.5 border"
-                style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+                style={{
+                  background: 'rgba(139,92,246,0.08)',
+                  borderColor: 'rgba(139,92,246,0.22)',
+                }}
               >
                 <div className="text-[11px] font-semibold uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
                   Active Logins
                 </div>
-                <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: 'var(--action-primary)' }}>
-                  {summary.activeLogins}
+                <div className="text-lg font-bold mt-0.5 tabular-nums" style={{ color: '#7C3AED' }}>
+                  <NumberCounter value={summary.activeLogins} />
                 </div>
               </div>
             </div>
@@ -657,19 +724,13 @@ export default function EmployeesPage() {
                   )}
                 </div>
 
-                <button
-                  type="button"
+                <ExpandButton
+                  expanded={showFilters}
                   onClick={() => setShowFilters((s) => !s)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer"
-                  style={{
-                    background: showFilters ? 'var(--surface-active)' : 'var(--surface-alt)',
-                    borderColor: showFilters ? 'var(--border-strong)' : 'var(--border)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <SlidersHorizontal size={13} aria-hidden="true" />
-                  Filters
-                </button>
+                  labelCollapsed="Filters"
+                  labelExpanded="Hide Filters"
+                  tone="sky"
+                />
 
                 {hasFilters && (
                   <button
@@ -684,11 +745,12 @@ export default function EmployeesPage() {
               </div>
             </div>
 
-            {showFilters && (
-              <div
-                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t"
-                style={{ borderColor: 'var(--border)' }}
-              >
+            <div className="expandable-grid" data-expanded={showFilters ? 'true' : 'false'}>
+              <div className="expandable-inner">
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t"
+                  style={{ borderColor: 'var(--border)' }}
+                >
                 <label className="space-y-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                   <span>Department</span>
                   <select
@@ -749,8 +811,9 @@ export default function EmployeesPage() {
                     <option value="none">No Account</option>
                   </select>
                 </label>
+                </div>
               </div>
-            )}
+            </div>
           </div>
 
           {/* Employees Table Card */}
@@ -804,18 +867,54 @@ export default function EmployeesPage() {
                           color: 'var(--text-secondary)',
                         }}
                       >
-                        <th className="py-3 px-4">Employee</th>
-                        <th className="py-3 px-3">Department &amp; Role</th>
-                        <th className="py-3 px-3">Company / Branch</th>
-                        <th className="py-3 px-3">Joining Date</th>
-                        <th className="py-3 px-3">Employment</th>
+                        {(
+                          [
+                            { key: 'name', label: 'Employee', cls: 'py-3 px-4' },
+                            { key: 'department', label: 'Department & Role', cls: 'py-3 px-3' },
+                            { key: 'company', label: 'Company / Branch', cls: 'py-3 px-3' },
+                            { key: 'joiningDate', label: 'Joining Date', cls: 'py-3 px-3' },
+                            { key: 'status', label: 'Employment', cls: 'py-3 px-3' },
+                          ] as const
+                        ).map((col) => {
+                          const active = sortField === col.key;
+                          return (
+                            <th key={col.key} className={col.cls}>
+                              <button
+                                type="button"
+                                onClick={() => toggleSort(col.key)}
+                                className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider cursor-pointer select-none hover:opacity-80"
+                                style={{ color: active ? 'var(--action-primary)' : 'inherit' }}
+                              >
+                                <span>{col.label}</span>
+                                <span
+                                  className="inline-flex items-center justify-center w-4 h-4 rounded transition-colors"
+                                  style={
+                                    active
+                                      ? { background: 'var(--action-primary)', color: 'var(--action-primary-text)' }
+                                      : undefined
+                                  }
+                                >
+                                  {active ? (
+                                    sortDir === 'asc' ? (
+                                      <ArrowUp size={11} aria-hidden="true" />
+                                    ) : (
+                                      <ArrowDown size={11} aria-hidden="true" />
+                                    )
+                                  ) : (
+                                    <ArrowUpDown size={11} className="opacity-40" aria-hidden="true" />
+                                  )}
+                                </span>
+                              </button>
+                            </th>
+                          );
+                        })}
                         <th className="py-3 px-3">Login Status</th>
                         <th className="py-3 px-3">Last Login</th>
                         <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
 
-                    <tbody className="divide-y divide-[var(--border)]">
+                    <tbody ref={tbodyRef} className="divide-y divide-[var(--border)]">
                       {filteredEmployees.map((emp: any) => {
                         const empCodeText = emp.employeeCode || '—';
                         const empNameText = `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || '—';
@@ -826,6 +925,7 @@ export default function EmployeesPage() {
                         return (
                           <tr
                             key={emp.id}
+                            data-flip-id={emp.id}
                             className="group transition-colors hover:bg-[var(--surface-hover)]"
                           >
                             {/* Employee + Avatar + Code */}

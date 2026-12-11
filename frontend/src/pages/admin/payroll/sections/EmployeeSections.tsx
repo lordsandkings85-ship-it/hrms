@@ -10,6 +10,7 @@ import { generatePayslipPDF } from '../../../../utils/payslipPDF';
 import { useAuthStore } from '../../../../store/useAuthStore';
 import { fmtDate, sortPayslipsNewestFirst } from '../../../../utils/formatDate';
 import { PayslipPreviewModal } from '../../../../components/payroll/PayslipPreviewModal';
+import { NumberCounter } from '../../../../components/ui/MotionPrimitives';
 
 async function downloadPayslip(payslip: any) {
   const { user } = useAuthStore.getState();
@@ -340,6 +341,9 @@ export function HistorySection() {
           {
             key: 'employee',
             header: 'Employee',
+            sortable: true,
+            sortValue: (r: any) =>
+              [r.employee?.firstName, r.employee?.lastName].filter(Boolean).join(' ').trim() || r.employeeId || '',
             render: (r: any) => {
               const name = [r.employee?.firstName, r.employee?.lastName].filter(Boolean).join(' ').trim() || r.employeeId;
               const meta = [r.employee?.employeeCode, r.employee?.department?.name].filter(Boolean).join(' · ');
@@ -356,6 +360,8 @@ export function HistorySection() {
     {
       key: 'date',
       header: 'Effective Date',
+      sortable: true,
+      sortValue: (r: any) => new Date(r.effectiveFrom || r.createdAt || r.date || 0).getTime(),
       render: (r: any) => (
         <div>
           <div className="font-semibold text-[var(--text-primary)]">{fmtDate(r.effectiveFrom || r.createdAt || r.date)}</div>
@@ -366,6 +372,8 @@ export function HistorySection() {
     {
       key: 'previous',
       header: 'Previous Monthly',
+      sortable: true,
+      sortValue: (r: any) => Number(r._previous ?? 0),
       render: (r: any) => (
         <span className="font-mono text-xs text-[var(--text-muted)]">
           {r._previous > 0 ? fmtINR(r._previous) : '—'}
@@ -375,6 +383,8 @@ export function HistorySection() {
     {
       key: 'revised',
       header: 'Revised Monthly',
+      sortable: true,
+      sortValue: (r: any) => Number(r._revised ?? 0),
       render: (r: any) => (
         <span className="font-mono font-bold text-emerald-500">
           {fmtINR(r._revised)}
@@ -384,6 +394,8 @@ export function HistorySection() {
     {
       key: 'change',
       header: 'Change',
+      sortable: true,
+      sortValue: (r: any) => Number(r._diff ?? 0),
       render: (r: any) => {
         if (r._previous <= 0) {
           return (
@@ -466,15 +478,17 @@ export function HistorySection() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <div className="p-3.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
           <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Revisions Shown</div>
-          <div className="text-lg font-black text-[var(--text-primary)] font-mono mt-0.5">{stats.total}</div>
+          <div className="text-lg font-black text-[var(--text-primary)] font-mono mt-0.5"><NumberCounter value={stats.total} /></div>
         </div>
         <div className="p-3.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
           <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Employees Covered</div>
-          <div className="text-lg font-black text-[var(--text-primary)] font-mono mt-0.5">{stats.uniqueEmps}</div>
+          <div className="text-lg font-black text-[var(--text-primary)] font-mono mt-0.5"><NumberCounter value={stats.uniqueEmps} /></div>
         </div>
         <div className="p-3.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
           <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Avg Increment</div>
-          <div className="text-lg font-black text-emerald-500 font-mono mt-0.5">{stats.avgPct > 0 ? `+${stats.avgPct}%` : '—'}</div>
+          <div className="text-lg font-black text-emerald-500 font-mono mt-0.5">
+            {stats.avgPct > 0 ? <NumberCounter value={stats.avgPct} decimals={1} prefix="+" suffix="%" /> : '—'}
+          </div>
         </div>
         <div className="p-3.5 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)]">
           <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Latest Effective</div>
