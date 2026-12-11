@@ -13,7 +13,7 @@ import {
   User, Calendar, Target, CheckSquare, RefreshCw, Info
 } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
-import { notificationApi, employeesApi, type Notification } from '../../api/client';
+import { notificationApi, type Notification } from '../../api/client';
 import { getNotificationTargetUrl } from '../../utils/notificationRouter';
 import { useTheme, type ThemeMode } from '../../components/ui/ThemeProvider';
 import CommandPalette from '../../components/ui/CommandPalette';
@@ -887,45 +887,13 @@ export default function Layout() {
   const isSystemAdmin = isGlobalAdmin || !!user?.role?.isSystem;
   const isHr = isSystemAdmin || roleNameLower.includes('admin') || roleNameLower.includes('hr') || roleNameLower.includes('human resource') || roleNameLower.includes('manager');
 
-  const { data: sidebarEmployeesData } = useQuery({
-    queryKey: ['sidebar-employees-work-reports', activeCompanyId],
-    queryFn: () => employeesApi.list({ pageSize: 200 }),
-    enabled: !!userId && (isSystemAdmin || isHr),
-    staleTime: 60_000,
-  });
-
-  const workReportEmployeeChildren: NavChild[] = (() => {
-    if (!isSystemAdmin && !isHr) return [];
-    const raw = Array.isArray(sidebarEmployeesData?.items) ? sidebarEmployeesData.items : [];
-    const list = raw
-      .filter((e) => !e.status || e.status.toLowerCase() !== 'ex-employee')
-      .slice()
-      .sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`));
-    return [
-      { to: '/attendance/work-reports', label: 'All Employees' },
-      ...list.map((e) => ({
-        to: `/attendance/work-reports?employeeId=${e.id}`,
-        label: `${e.firstName} ${e.lastName} (${e.employeeCode})`,
-      })),
-    ];
-  })();
-
   const baseNavGroups = (isGlobalAdmin || isSystemAdmin)
     ? NAV_GROUPS
     : isHr
       ? HR_NAV_GROUPS
       : EMPLOYEE_NAV_GROUPS;
 
-  const activeNavGroups = (isSystemAdmin || isHr)
-    ? baseNavGroups.map((g) => ({
-        ...g,
-        items: g.items.map((item) =>
-          item.to === '/attendance/work-reports'
-            ? { ...item, children: workReportEmployeeChildren }
-            : item
-        ),
-      }))
-    : baseNavGroups;
+  const activeNavGroups = baseNavGroups;
 
   const invalidateNotificationQueries = () => {
     queryClient.invalidateQueries({ queryKey: ['notifications', 'mine', userId] });
@@ -995,9 +963,6 @@ export default function Layout() {
   };
 
   const [openTopItem, setOpenTopItem] = useState<string | null>(() => {
-    if (location.pathname.startsWith('/attendance/work-reports')) {
-      return 'Daily Work Reports';
-    }
     for (const group of baseNavGroups) {
       for (const item of group.items) {
         if (!item.children) continue;
@@ -1008,10 +973,6 @@ export default function Layout() {
   });
 
   useEffect(() => {
-    if (location.pathname.startsWith('/attendance/work-reports')) {
-      setOpenTopItem('Daily Work Reports');
-      return;
-    }
     if (location.pathname.startsWith('/payroll')) {
       const salaryGroup = baseNavGroups
         .flatMap((g) => g.items)
