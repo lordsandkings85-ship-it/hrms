@@ -47,7 +47,7 @@ function summarizeTaxDeclarations(rows: TaxDeclarationRow[]) {
 
 @Injectable()
 export class PayrollService {
-  constructor(private prisma: PrismaService, private mail: MailService) {}
+  constructor(private prisma: PrismaService, private mail: MailService) { }
 
   async setSalaryStructure(companyId: string, employeeId: string, data: any, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
@@ -81,7 +81,7 @@ export class PayrollService {
     });
     const previousCtc = previous
       ? Number(previous.basic) + Number(previous.hra) + Number(previous.da) +
-        Number(previous.conveyance) + Number(previous.medical) + Number(previous.specialAllowance)
+      Number(previous.conveyance) + Number(previous.medical) + Number(previous.specialAllowance)
       : 0;
     const revisedCtc = Number(rest.basic || 0) + Number(rest.hra || 0) + Number(rest.da || 0) +
       Number(rest.conveyance || 0) + Number(rest.medical || 0) + Number(rest.specialAllowance || 0);
@@ -199,7 +199,7 @@ export class PayrollService {
         ...(groupWide ? {} : { companyId }),
         ...(employeeIds?.length ? { id: { in: employeeIds } } : {}),
       },
-      include: { 
+      include: {
         company: true,
         // Only revisions already effective at the end of the pay period may be
         // used; a future-dated revision must not be applied early.
@@ -316,7 +316,7 @@ export class PayrollService {
       return workingDays;
     };
 
-let payslipCount = 0;
+    let payslipCount = 0;
     const updated = await this.prisma.$transaction(async (tx) => {
       for (const emp of employees) {
         const structure = emp.salaryStructures[0];
@@ -565,7 +565,8 @@ let payslipCount = 0;
     }, { timeout: 60000 });
     return { cycle: updated, payslipCount };
   }
-  async getPayslips(companyId: string, employeeId: string, userId?: string) {
+
+  async getPayslips(companyId: string, employeeId: string, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
     const employee = await this.prisma.employee.findFirst({
       where: groupWide ? { id: employeeId } : { id: employeeId, companyId },

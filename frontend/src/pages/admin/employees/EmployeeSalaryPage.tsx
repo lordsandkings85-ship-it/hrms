@@ -72,11 +72,9 @@ export default function EmployeeSalaryPage() {
 
   const revisionColumns: Column<any>[] = [
     { key: 'effectiveFrom', header: 'Effective From', render: (row: any) => <span className="font-mono text-xs text-[var(--text-primary)]">{row.effectiveFrom ? new Date(row.effectiveFrom).toLocaleDateString('en-IN') : '—'}</span> },
-    { key: 'basic', header: 'Basic', render: (row: any) => <span className="font-mono text-xs">₹{Number(row.basic || 0).toLocaleString('en-IN')}</span> },
-    { key: 'hra', header: 'HRA', render: (row: any) => <span className="font-mono text-xs">₹{Number(row.hra || 0).toLocaleString('en-IN')}</span> },
-    { key: 'monthlyGross', header: 'Monthly Gross', render: (row: any) => (
-      <span className="font-bold text-[var(--text-primary)]">₹{COMPONENTS.reduce((s, c) => s + Number(row[c.key] || 0), 0).toLocaleString('en-IN')}</span>
-    )},
+    { key: 'previousCtc', header: 'Previous', render: (row: any) => <span className="font-mono text-xs text-[var(--text-muted)]">{Number(row.previousCtc ?? row.previousCTC ?? 0) > 0 ? `₹${Number(row.previousCtc ?? row.previousCTC).toLocaleString('en-IN')}` : '—'}</span> },
+    { key: 'revisedCtc', header: 'Revised', render: (row: any) => <span className="font-mono font-bold text-emerald-500">₹{Number(row.revisedCtc ?? row.revisedCTC ?? 0).toLocaleString('en-IN')}</span> },
+    { key: 'reason', header: 'Reason', render: (row: any) => <span className="text-xs text-[var(--text-muted)] capitalize">{String(row.reason || 'revision').replace(/_/g, ' ')}</span> },
   ];
 
   return (

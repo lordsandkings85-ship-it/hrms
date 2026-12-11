@@ -30,13 +30,35 @@ interface SalaryRevision {
   }[];
 }
 
-const REASON_CFG = {
+const REASON_CFG: Record<string, { label: string; color: string; icon: any }> = {
   annual_appraisal: { label: 'Annual Appraisal', color: 'bg-blue-500/10 text-blue-400 border-blue-500/20', icon: Award },
   promotion: { label: 'Promotion', color: 'bg-purple-500/10 text-purple-400 border-purple-500/20', icon: Sparkles },
   market_correction: { label: 'Market Correction', color: 'bg-amber-500/10 text-amber-400 border-amber-500/20', icon: BarChart3 },
   performance_bonus: { label: 'Performance Bonus', color: 'bg-green-500/10 text-green-400 border-green-500/20', icon: CheckCircle },
   joining: { label: 'Joining CTC', color: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20', icon: User },
+  salary_structure_update: { label: 'Structure Update', color: 'bg-slate-500/10 text-slate-400 border-slate-500/20', icon: Briefcase },
 };
+
+function normalizeRevision(r: any): SalaryRevision & { employee?: any } {
+  const revisedCTC = Number(r.revisedCTC ?? r.revisedCtc ?? r.newCtc ?? r.newSalary ?? 0);
+  const previousCTC = Number(r.previousCTC ?? r.previousCtc ?? 0);
+  const incrementAmount = Number.isFinite(Number(r.incrementAmount))
+    ? Number(r.incrementAmount)
+    : revisedCTC - previousCTC;
+  const incrementPercent = Number.isFinite(Number(r.incrementPercent))
+    ? Number(r.incrementPercent)
+    : previousCTC > 0
+      ? Math.round((incrementAmount / previousCTC) * 1000) / 10
+      : 0;
+  return {
+    ...r,
+    revisedCTC,
+    previousCTC,
+    incrementAmount,
+    incrementPercent,
+    components: Array.isArray(r.components) ? r.components : [],
+  };
+}
 
 export default function SalaryRevisionHistoryPage() {
   const { user } = useAuthStore();
@@ -67,11 +89,13 @@ export default function SalaryRevisionHistoryPage() {
 
   const isLoading = isStaff ? isLoadingMine : isLoadingAll;
 
-  const revisions = isStaff
+  const rawRevisions = isStaff
     ? myRevisions || []
     : selectedEmployee
       ? (allRevisions || []).filter((r: any) => r.employeeId === selectedEmployee)
       : allRevisions || [];
+
+  const revisions = rawRevisions.map(normalizeRevision);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -165,7 +189,7 @@ export default function SalaryRevisionHistoryPage() {
             </div>
             <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
               <div className="text-[10px] uppercase font-bold text-[var(--text-muted)]">Total Revisions</div>
-              <div className="text-xl font-black text-[var(--text-primary)] font-mono mt-1">{revisions.length - 1}</div>
+              <div className="text-xl font-black text-[var(--text-primary)] font-mono mt-1">{revisions.length}</div>
             </div>
           </div>
 
@@ -266,7 +290,7 @@ export default function SalaryRevisionHistoryPage() {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[var(--border)]">
-                              {rev.components.map((comp: any, i: number) => (
+                              {rev.components.length > 0 ? rev.components.map((comp: any, i: number) => (
                                 <tr key={i} className="hover:bg-[var(--surface-hover)] transition-colors text-xs">
                                   <td className="p-3 font-semibold text-[var(--text-primary)]">{comp.label}</td>
                                   <td className="p-3 text-right font-mono text-[var(--text-muted)]">{comp.previous > 0 ? comp.previous.toLocaleString('en-IN') : '-'}</td>
@@ -275,7 +299,16 @@ export default function SalaryRevisionHistoryPage() {
                                     {(comp.revised - comp.previous) > 0 ? `+${(comp.revised - comp.previous).toLocaleString('en-IN')}` : '-'}
                                   </td>
                                 </tr>
-                              ))}
+                              )) : (
+                                <tr className="text-xs">
+                                  <td className="p-3 font-semibold text-[var(--text-primary)]">Consolidated Compensation</td>
+                                  <td className="p-3 text-right font-mono text-[var(--text-muted)]">{rev.previousCTC > 0 ? rev.previousCTC.toLocaleString('en-IN') : '-'}</td>
+                                  <td className="p-3 text-right font-mono font-bold text-[var(--text-primary)]">{rev.revisedCTC.toLocaleString('en-IN')}</td>
+                                  <td className="p-3 text-right font-mono font-bold text-emerald-500">
+                                    {rev.incrementAmount > 0 ? `+${rev.incrementAmount.toLocaleString('en-IN')}` : '-'}
+                                  </td>
+                                </tr>
+                              )}
                             </tbody>
                             <tfoot className="bg-[var(--surface-alt)] border-t border-[var(--border)]">
                               <tr className="text-xs font-bold text-[var(--text-primary)]">

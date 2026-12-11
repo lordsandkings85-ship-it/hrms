@@ -173,17 +173,17 @@ export class EmployeeServicesController {
   @Post('salary-revisions')
   @Permissions({ module: 'payroll', action: 'edit' })
   addSalaryRevision(@CurrentUser() user: AuthUser, @Body() body: SalaryRevisionDto) {
-    return this.service.addSalaryRevision(user.companyId, body.employeeId, body);
+    return this.service.addSalaryRevision(user.companyId, body.employeeId, body, user.userId);
   }
   @Get('salary-revisions/employee/:employeeId')
   @Permissions({ module: 'payroll', action: 'view' })
   listSalaryRevisionsForEmployee(@CurrentUser() user: AuthUser, @Param('employeeId') employeeId: string) {
-    return this.service.listSalaryRevisions(user.companyId, employeeId);
+    return this.service.listSalaryRevisions(user.companyId, employeeId, user.userId);
   }
   @Get('salary-revisions')
   @Permissions({ module: 'payroll', action: 'view' })
   listSalaryRevisions(@CurrentUser() user: AuthUser) {
-    return this.service.listSalaryRevisions(user.companyId);
+    return this.service.listSalaryRevisions(user.companyId, undefined, user.userId);
   }
 
   // ---------- Tax Declarations ----------

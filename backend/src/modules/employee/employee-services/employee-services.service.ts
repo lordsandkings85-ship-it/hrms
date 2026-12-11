@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { isGroupWideUser } from '../../../utils/group-access.util';
 
 @Injectable()
 export class EmployeeServicesService {
@@ -214,14 +215,18 @@ export class EmployeeServicesService {
   // ---------- Salary Revisions ----------
   async addSalaryRevision(companyId: string, employeeId: string, data: {
     effectiveFrom: string; revisedCtc: number; previousCtc?: number; reason?: string; remarks?: string;
-  }) {
+  }, userId?: string) {
     if (!data.revisedCtc || data.revisedCtc <= 0) throw new BadRequestException('Revised CTC must be positive');
-    const emp = await this.prisma.employee.findFirst({ where: { id: employeeId, companyId } });
+    const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
+    const emp = await this.prisma.employee.findFirst({
+      where: groupWide ? { id: employeeId } : { id: employeeId, companyId },
+    });
     if (!emp) throw new NotFoundException('Employee not found');
+    const targetCompanyId = emp.companyId || companyId;
 
     const existing = await this.prisma.salaryStructure.findFirst({
       where: { employeeId },
-      orderBy: { effectiveFrom: 'desc' },
+      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
     });
     const effectiveFrom = new Date(data.effectiveFrom);
 
@@ -244,7 +249,7 @@ export class EmployeeServicesService {
     const [revision] = await this.prisma.$transaction([
       this.prisma.salaryRevision.create({
         data: {
-          companyId, employeeId,
+          companyId: targetCompanyId, employeeId,
           effectiveFrom,
           revisedCtc: data.revisedCtc,
           previousCtc: data.previousCtc ?? (base || 0),
@@ -258,13 +263,46 @@ export class EmployeeServicesService {
     ]);
     return revision;
   }
-  listSalaryRevisions(companyId: string, employeeId?: string) {
-    return this.prisma.salaryRevision.findMany({
-      where: { companyId, ...(employeeId ? { employeeId } : {}) },
-      include: employeeId ? undefined : {
-        employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+  async listSalaryRevisions(companyId: string, employeeId?: string, userId?: string) {
+    const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
+    const rows = await this.prisma.salaryRevision.findMany({
+      where: {
+        ...(groupWide ? {} : { companyId }),
+        ...(employeeId
+          ? { employeeId }
+          : { employee: { status: { not: 'ex-employee' }, isSystem: false } }),
       },
-      orderBy: { effectiveFrom: 'desc' },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            employeeCode: true,
+            department: { select: { name: true } },
+            company: { select: { id: true, name: true, displayName: true } },
+          },
+        },
+      },
+      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    return rows.map((r: any) => {
+      const revisedCtc = Number(r.revisedCtc ?? 0);
+      const previousCtc = Number(r.previousCtc ?? 0);
+      const incrementAmount = revisedCtc - previousCtc;
+      const incrementPercent = previousCtc > 0
+        ? Math.round((incrementAmount / previousCtc) * 1000) / 10
+        : 0;
+      return {
+        ...r,
+        revisedCtc,
+        previousCtc,
+        revisedCTC: revisedCtc,
+        previousCTC: previousCtc,
+        incrementAmount,
+        incrementPercent,
+      };
     });
   }
 
