@@ -18,6 +18,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { attendanceApiExt } from '../../api/client';
+import { useAuthStore } from '../../store/useAuthStore';
 import { useToast } from '../ui/ToastProvider';
 
 type ProviderKey = 'gmail' | 'outlook' | 'zoho' | 'hostinger' | 'custom';
@@ -78,12 +79,15 @@ interface PersonalMailCardProps {
 }
 
 export function PersonalMailCard({ compact = false, onChanged }: PersonalMailCardProps) {
+  const { user } = useAuthStore();
   const { success: toastSuccess, error: toastError } = useToast();
   const qc = useQueryClient();
 
   const { data: config, isLoading } = useQuery({
-    queryKey: ['my-mail-config'],
+    queryKey: ['my-mail-config', user?.employee?.id],
     queryFn: () => attendanceApiExt.getMyMailConfig(),
+    enabled: Boolean(user?.employee?.id),
+    retry: false,
   });
 
   const [provider, setProvider] = useState<ProviderKey>('gmail');
@@ -97,6 +101,7 @@ export function PersonalMailCard({ compact = false, onChanged }: PersonalMailCar
   const [editingCc, setEditingCc] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const defaultCcString = Array.isArray(config?.defaults?.cc)
     ? config.defaults.cc.join(', ')
@@ -142,7 +147,9 @@ export function PersonalMailCard({ compact = false, onChanged }: PersonalMailCar
         smtpSecure: provider === 'custom' ? smtpSecure : undefined,
         customCc: normalizedCcForConnect(),
       }),
+    onMutate: () => setActionError(null),
     onSuccess: () => {
+      setActionError(null);
       toastSuccess('Personal email verified and connected for checkout reports.');
       setPassword('');
       setEditing(false);
@@ -150,30 +157,48 @@ export function PersonalMailCard({ compact = false, onChanged }: PersonalMailCar
       qc.invalidateQueries({ queryKey: ['my-mail-config'] });
       onChanged?.();
     },
-    onError: (e: any) => toastError(e?.message || 'Failed to verify SMTP connection'),
+    onError: (e: any) => {
+      const msg = e?.message || 'Failed to verify SMTP connection';
+      setActionError(msg);
+      toastError(msg);
+    },
   });
 
   const saveCcMutation = useMutation({
     mutationFn: (nextCc: string | null) => attendanceApiExt.updateMyCc(nextCc),
+    onMutate: () => setActionError(null),
     onSuccess: () => {
+      setActionError(null);
       toastSuccess('CC recipients updated.');
       setEditingCc(false);
       qc.invalidateQueries({ queryKey: ['my-mail-config'] });
     },
-    onError: (e: any) => toastError(e?.message || 'Failed to update CC recipients'),
+    onError: (e: any) => {
+      const msg = e?.message || 'Failed to update CC recipients';
+      setActionError(msg);
+      toastError(msg);
+    },
   });
 
   const testMutation = useMutation({
     mutationFn: () => attendanceApiExt.testMyMail(),
+    onMutate: () => setActionError(null),
     onSuccess: (res: any) => {
+      setActionError(null);
       toastSuccess(`Test email sent to ${res?.to || email}. Check your inbox.`);
     },
-    onError: (e: any) => toastError(e?.message || 'Test email failed'),
+    onError: (e: any) => {
+      const msg = e?.message || 'Test email failed';
+      setActionError(msg);
+      toastError(msg);
+    },
   });
 
   const disconnectMutation = useMutation({
     mutationFn: () => attendanceApiExt.disconnectMyMail(),
+    onMutate: () => setActionError(null),
     onSuccess: () => {
+      setActionError(null);
       toastSuccess('Personal email disconnected.');
       setPassword('');
       setEditing(false);
@@ -181,7 +206,11 @@ export function PersonalMailCard({ compact = false, onChanged }: PersonalMailCar
       qc.invalidateQueries({ queryKey: ['my-mail-config'] });
       onChanged?.();
     },
-    onError: (e: any) => toastError(e?.message || 'Failed to disconnect'),
+    onError: (e: any) => {
+      const msg = e?.message || 'Failed to disconnect';
+      setActionError(msg);
+      toastError(msg);
+    },
   });
 
   const isConnected = Boolean(config?.isConnected);
@@ -365,6 +394,16 @@ export function PersonalMailCard({ compact = false, onChanged }: PersonalMailCar
           </div>
         )}
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400 flex items-start gap-2"
+        >
+          <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+          <span className="leading-relaxed">{actionError}</span>
+        </div>
+      )}
 
       {showForm && (
         <div className="space-y-4 pt-1">

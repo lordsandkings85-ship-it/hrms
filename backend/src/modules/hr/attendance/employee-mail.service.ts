@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MailService } from '../../../common/mail/mail.service';
 import { decrypt, encrypt } from '../../../utils/crypto.util';
@@ -43,6 +43,8 @@ function sanitizeConfig(cfg: any, recipients: { to: string; cc: string[] }) {
 
 @Injectable()
 export class EmployeeMailService {
+  private readonly logger = new Logger(EmployeeMailService.name);
+
   constructor(
     private prisma: PrismaService,
     private mail: MailService,
@@ -150,22 +152,53 @@ export class EmployeeMailService {
       throw new BadRequestException('SMTP App Password / Password is required');
     }
 
+    let resolvedPort = smtpPort;
+    let resolvedSecure = smtpSecure;
+
     try {
       await this.mail.verifyConfig({
         host: smtpHost,
-        port: smtpPort,
-        secure: smtpSecure,
+        port: resolvedPort,
+        secure: resolvedSecure,
         user: email,
         pass: rawPass,
       });
     } catch (err: any) {
-      const msg = String(err?.message || 'Could not connect to SMTP server');
-      if (provider === 'gmail' && /535|auth|Invalid login|Username and Password/i.test(msg)) {
-        throw new BadRequestException(
-          'Gmail rejected the password. Please enable 2-Step Verification on your Google account and use a 16-character App Password.',
-        );
+      let msg = String(err?.message || 'Could not connect to SMTP server');
+      const isNetworkIssue = /ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|timeout|Greeting never received|socket/i.test(msg);
+
+      // For Gmail, fall back from SMTPS (465) to STARTTLS (587) if port 465 is blocked/timing out.
+      if (provider === 'gmail' && resolvedPort === 465 && isNetworkIssue) {
+        try {
+          await this.mail.verifyConfig({
+            host: smtpHost,
+            port: 587,
+            secure: false,
+            user: email,
+            pass: rawPass,
+          });
+          resolvedPort = 587;
+          resolvedSecure = false;
+          msg = '';
+        } catch (fallbackErr: any) {
+          msg = String(fallbackErr?.message || msg);
+        }
       }
-      throw new BadRequestException(`SMTP verification failed: ${msg}`);
+
+      if (msg) {
+        this.logger.warn(`SMTP verification failed for ${email} (${smtpHost}:${resolvedPort}): ${msg}`);
+        if (provider === 'gmail' && /535|auth|Invalid login|Username and Password/i.test(msg)) {
+          throw new BadRequestException(
+            'Gmail rejected the password. Enable 2-Step Verification on your Google account and enter a 16-character App Password (not your regular password).',
+          );
+        }
+        if (/ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|timeout|Greeting never received|socket/i.test(msg)) {
+          throw new BadRequestException(
+            `Could not reach ${smtpHost} (${msg}). Note: Free cloud hosts such as Render Free tier block outbound SMTP ports 465/587.`,
+          );
+        }
+        throw new BadRequestException(`SMTP verification failed: ${msg}`);
+      }
     }
 
     const encryptedPass = encrypt(rawPass)!;
@@ -177,8 +210,8 @@ export class EmployeeMailService {
         provider,
         email,
         smtpHost,
-        smtpPort,
-        smtpSecure,
+        smtpPort: resolvedPort,
+        smtpSecure: resolvedSecure,
         smtpPassEncrypted: encryptedPass,
         ...(nextCustomCc !== undefined ? { customCc: nextCustomCc } : {}),
         isConnected: true,
@@ -189,8 +222,8 @@ export class EmployeeMailService {
         provider,
         email,
         smtpHost,
-        smtpPort,
-        smtpSecure,
+        smtpPort: resolvedPort,
+        smtpSecure: resolvedSecure,
         smtpPassEncrypted: encryptedPass,
         ...(nextCustomCc !== undefined ? { customCc: nextCustomCc } : {}),
         isConnected: true,
