@@ -51,6 +51,7 @@ export default function AdminEmailIntegrationPage() {
   const [msClientSecret, setMsClientSecret] = useState('');
   const [msTenantId, setMsTenantId] = useState('common');
   const [msRedirectUri, setMsRedirectUri] = useState('');
+  const [applyToAllCompanies, setApplyToAllCompanies] = useState(true);
 
   useEffect(() => {
     if (!settingsData) return;
@@ -84,6 +85,7 @@ export default function AdminEmailIntegrationPage() {
   const saveOAuthMut = useMutation({
     mutationFn: () =>
       adminEmailIntegrationApi.updateOAuthApps({
+        applyToAllCompanies,
         ...(googleClientId.trim()
           ? {
               googleClientId: googleClientId.trim(),
@@ -357,15 +359,25 @@ export default function AdminEmailIntegrationPage() {
               Save your Google / Microsoft OAuth App Client ID and Client Secret directly here (AES-256-GCM encrypted in MySQL) — or set them as Render environment variables. Secrets are never sent back to the browser.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => saveOAuthMut.mutate()}
-            disabled={saveOAuthMut.isPending || (!googleClientId.trim() && !msClientId.trim())}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-          >
-            {saveOAuthMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            Save OAuth Credentials
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applyToAllCompanies}
+                onChange={(e) => setApplyToAllCompanies(e.target.checked)}
+              />
+              <span>Apply to all group companies</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => saveOAuthMut.mutate()}
+              disabled={saveOAuthMut.isPending || (!googleClientId.trim() && !msClientId.trim())}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {saveOAuthMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              Save OAuth Credentials
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

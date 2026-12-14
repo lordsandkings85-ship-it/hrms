@@ -67,7 +67,12 @@ export class AdminEmailIntegrationController {
     @CurrentUser() user: AuthUser,
     @Body() dto: UpdateOAuthAppCredentialsDto,
   ) {
-    return this.connections.saveCompanyOAuthApps(user.companyId, user.userId, dto);
+    return this.connections.saveCompanyOAuthApps(
+      user.companyId,
+      user.userId,
+      dto,
+      Boolean(user.isSuperAdmin),
+    );
   }
 
   @Put('settings')

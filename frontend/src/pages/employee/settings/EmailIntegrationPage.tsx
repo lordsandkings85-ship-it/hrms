@@ -581,7 +581,7 @@ export default function EmailIntegrationPage() {
               </button>
             </div>
 
-            {((companyGmailEnabled && !gmailReady) || (companyMsEnabled && !msReady)) && (
+            {((companyGmailEnabled && !gmailReady) && (!companyMsEnabled || !msReady)) && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300 space-y-2">
                 <div className="font-bold flex items-center gap-1.5 text-amber-400">
                   <AlertCircle size={14} /> OAuth App Credentials Required on Server

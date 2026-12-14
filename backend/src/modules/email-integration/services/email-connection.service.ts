@@ -252,17 +252,27 @@ export class EmailConnectionService {
       microsoftTenantId?: string;
       microsoftRedirectUri?: string;
       clearMicrosoft?: boolean;
+      applyToAllCompanies?: boolean;
     },
+    isSuperAdmin = false,
   ) {
     if (!this.prisma.integration) {
       throw new BadRequestException('Integration storage is unavailable');
+    }
+
+    let targetCompanyIds = [companyId];
+    if (isSuperAdmin && dto.applyToAllCompanies !== false && this.prisma.company?.findMany) {
+      const allCompanies = await this.prisma.company.findMany({ select: { id: true } }).catch(() => []);
+      if (allCompanies.length > 0) {
+        targetCompanyIds = Array.from(new Set([companyId, ...allCompanies.map((c) => c.id)]));
+      }
     }
 
     const updatedProviders: string[] = [];
 
     if (dto.clearGoogle) {
       await this.prisma.integration.deleteMany({
-        where: { companyId, provider: OAUTH_APP_GOOGLE_PROVIDER },
+        where: { companyId: { in: targetCompanyIds }, provider: OAUTH_APP_GOOGLE_PROVIDER },
       });
       updatedProviders.push('GMAIL_CLEARED');
     } else if (
@@ -285,25 +295,27 @@ export class EmailConnectionService {
       if (!nextSecret) {
         throw new BadRequestException('Google Client Secret is required when configuring Gmail OAuth for the first time');
       }
-      await this.prisma.integration.upsert({
-        where: { companyId_provider: { companyId, provider: OAUTH_APP_GOOGLE_PROVIDER } },
-        create: {
-          companyId,
-          provider: OAUTH_APP_GOOGLE_PROVIDER,
-          status: 'connected',
-          config: { clientId, encryptedClientSecret: nextSecret, redirectUri },
-        },
-        update: {
-          status: 'connected',
-          config: { clientId, encryptedClientSecret: nextSecret, redirectUri },
-        },
-      });
+      for (const cid of targetCompanyIds) {
+        await this.prisma.integration.upsert({
+          where: { companyId_provider: { companyId: cid, provider: OAUTH_APP_GOOGLE_PROVIDER } },
+          create: {
+            companyId: cid,
+            provider: OAUTH_APP_GOOGLE_PROVIDER,
+            status: 'connected',
+            config: { clientId, encryptedClientSecret: nextSecret, redirectUri },
+          },
+          update: {
+            status: 'connected',
+            config: { clientId, encryptedClientSecret: nextSecret, redirectUri },
+          },
+        });
+      }
       updatedProviders.push('GMAIL_SAVED');
     }
 
     if (dto.clearMicrosoft) {
       await this.prisma.integration.deleteMany({
-        where: { companyId, provider: OAUTH_APP_MICROSOFT_PROVIDER },
+        where: { companyId: { in: targetCompanyIds }, provider: OAUTH_APP_MICROSOFT_PROVIDER },
       });
       updatedProviders.push('MICROSOFT_CLEARED');
     } else if (
@@ -328,19 +340,21 @@ export class EmailConnectionService {
       if (!nextSecret) {
         throw new BadRequestException('Microsoft Client Secret is required when configuring Outlook OAuth for the first time');
       }
-      await this.prisma.integration.upsert({
-        where: { companyId_provider: { companyId, provider: OAUTH_APP_MICROSOFT_PROVIDER } },
-        create: {
-          companyId,
-          provider: OAUTH_APP_MICROSOFT_PROVIDER,
-          status: 'connected',
-          config: { clientId, encryptedClientSecret: nextSecret, tenantId, redirectUri },
-        },
-        update: {
-          status: 'connected',
-          config: { clientId, encryptedClientSecret: nextSecret, tenantId, redirectUri },
-        },
-      });
+      for (const cid of targetCompanyIds) {
+        await this.prisma.integration.upsert({
+          where: { companyId_provider: { companyId: cid, provider: OAUTH_APP_MICROSOFT_PROVIDER } },
+          create: {
+            companyId: cid,
+            provider: OAUTH_APP_MICROSOFT_PROVIDER,
+            status: 'connected',
+            config: { clientId, encryptedClientSecret: nextSecret, tenantId, redirectUri },
+          },
+          update: {
+            status: 'connected',
+            config: { clientId, encryptedClientSecret: nextSecret, tenantId, redirectUri },
+          },
+        });
+      }
       updatedProviders.push('MICROSOFT_SAVED');
     }
 
@@ -350,7 +364,7 @@ export class EmailConnectionService {
           actorId,
           companyId,
           action: 'ADMIN_OAUTH_APP_UPDATED',
-          metadata: { changes: updatedProviders },
+          metadata: { changes: updatedProviders, companiesUpdated: targetCompanyIds.length },
         },
       });
     }

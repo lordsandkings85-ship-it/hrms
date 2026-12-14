@@ -137,4 +137,8 @@ export class UpdateOAuthAppCredentialsDto {
   @IsOptional()
   @IsBoolean()
   clearMicrosoft?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  applyToAllCompanies?: boolean;
 }
