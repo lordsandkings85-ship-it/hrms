@@ -12,13 +12,14 @@ import { useToast } from '../../../components/ui/ToastProvider';
 import { getServerNow } from '../../../utils/serverTime';
 import { fmt24To12, fmtDateShort } from '../../../utils/formatDate';
 import { EditProfileModal } from '../../../features/employee/EditProfileModal';
+import { PersonalMailCard } from '../../../components/attendance/PersonalMailCard';
 import {
   DirectionalSlideContainer,
   ExpandableCard,
   NumberCounter,
 } from '../../../components/ui/MotionPrimitives';
 
-type ProfileTab = 'overview' | 'personal' | 'contact' | 'statutory' | 'career';
+type ProfileTab = 'overview' | 'personal' | 'contact' | 'mail' | 'statutory' | 'career';
 
 function InfoField({
   label,
@@ -55,6 +56,7 @@ const TAB_TONES: Record<ProfileTab, { activeBg: string; activeBorder: string; ac
   overview: { activeBg: '#059669', activeBorder: '#059669', activeText: '#FFFFFF' },
   personal: { activeBg: '#0284C7', activeBorder: '#0284C7', activeText: '#FFFFFF' },
   contact: { activeBg: '#7C3AED', activeBorder: '#7C3AED', activeText: '#FFFFFF' },
+  mail: { activeBg: '#0D9488', activeBorder: '#0D9488', activeText: '#FFFFFF' },
   statutory: { activeBg: '#D97706', activeBorder: '#D97706', activeText: '#FFFFFF' },
   career: { activeBg: '#E11D48', activeBorder: '#E11D48', activeText: '#FFFFFF' },
 };
@@ -210,6 +212,7 @@ export default function MyProfilePage() {
       count: emp.familyMembers?.length || undefined,
     },
     { id: 'contact', label: 'Contact & Address', icon: MapPin },
+    { id: 'mail', label: 'Personal Mail', icon: Mail },
     { id: 'statutory', label: 'Bank & Statutory', icon: Landmark },
     {
       id: 'career',
@@ -761,6 +764,12 @@ export default function MyProfilePage() {
                 </div>
               )}
             </ExpandableCard>
+          </div>
+        )}
+
+        {activeTab === 'mail' && (
+          <div className="max-w-3xl">
+            <PersonalMailCard />
           </div>
         )}
 

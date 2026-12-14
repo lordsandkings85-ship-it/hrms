@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { getGroupParentCompanyIds, holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
 import { computeLatePenalty, MAX_LATES_FALLBACK } from './late-allowance.util';
 import { parseSaturdayOffRule, resolveSaturdayWeeklyOff, saturdayOffLabel } from './weekly-off.util';
 import { computeShiftExtraMinutes, getApprovedPermissionMinutesForLog } from './extra-hours.util';
+import { DailyWorkReportMailerService, parseEmailList, validateEmailList } from './daily-work-report-mailer.service';
 
 /** Haversine formula — returns distance in metres between two GPS points */
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -135,6 +136,7 @@ export class AttendanceService {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    @Optional() private readonly dailyReportMailer?: DailyWorkReportMailerService,
   ) {}
 
   /** Resolve the current shift assignment (respecting effectiveFrom/effectiveTo) for an employee on a given date */
@@ -402,7 +404,7 @@ export class AttendanceService {
     companyId: string,
     logId: string,
     userId: string,
-    opts?: { reportContent?: string; lat?: number; lng?: number },
+    opts?: { reportContent?: string; cc?: string | string[]; lat?: number; lng?: number },
   ) {
     const groupWide = await isGroupWideUser(this.prisma, userId);
     const log = await this.prisma.attendanceLog.findUnique({
@@ -426,6 +428,9 @@ export class AttendanceService {
     const required = log.requiredMinutes ?? ctx?.requiredMinutes ?? null;
 
     const reportContent = opts?.reportContent?.trim();
+    if (opts?.cc !== undefined) {
+      validateEmailList(parseEmailList(opts.cc));
+    }
     if (policyMap.get('custom.requireDailyWorkReport') === 'true' && !reportContent && !log.dailyWorkReport) {
       throw new BadRequestException('Please submit your daily work report before checking out');
     }
@@ -528,7 +533,29 @@ export class AttendanceService {
       );
     }
 
-    return this.prisma.$transaction(tx);
+    const txResults = await this.prisma.$transaction(tx);
+
+    // Best-effort non-blocking email delivery of the Daily Work Report on checkout.
+    // Checkout always succeeds even if personal mail is not connected or SMTP fails.
+    if (this.dailyReportMailer) {
+      let reportId: string | undefined = reportContent
+        ? (txResults[1]?.id as string | undefined)
+        : log.dailyWorkReport?.id;
+      if (!reportId) {
+        const existingReport = await this.prisma.dailyWorkReport.findUnique({
+          where: { employeeId_date: { employeeId: log.employeeId, date: log.date } },
+          select: { id: true },
+        });
+        reportId = existingReport?.id;
+      }
+      if (reportId) {
+        void this.dailyReportMailer
+          .sendForReport(reportId, opts?.cc !== undefined ? { ccOverride: opts.cc } : undefined)
+          .catch(() => undefined);
+      }
+    }
+
+    return txResults;
   }
 
   /**
@@ -643,6 +670,16 @@ export class AttendanceService {
       });
     } catch {
       // Ignore notification failures.
+    }
+
+    if (this.dailyReportMailer) {
+      const existingReport = await this.prisma.dailyWorkReport.findUnique({
+        where: { employeeId_date: { employeeId: log.employeeId, date: log.date } },
+        select: { id: true },
+      });
+      if (existingReport?.id) {
+        void this.dailyReportMailer.sendForReport(existingReport.id).catch(() => undefined);
+      }
     }
 
     return updated[0];

@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  Mail,
+  RefreshCw,
 } from 'lucide-react';
 import { attendanceApiExt, employeesApi, organizationApi } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
@@ -21,6 +23,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { Spinner } from '../../../components/ui/Spinner';
 import { fmtTime12 } from '../../../utils/formatDate';
 import { getServerDate } from '../../../utils/serverTime';
+import { PersonalMailCard } from '../../../components/attendance/PersonalMailCard';
 import {
   ExpandButton,
   ExpandableCard,
@@ -76,7 +79,9 @@ function CheckoutBadge({ type }: { type?: string | null }) {
 }
 
 function AdminWorkReports() {
+  const { user } = useAuthStore();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [showMailModal, setShowMailModal] = useState(false);
   const employeeId = searchParams.get('employeeId') || '';
   const setEmployeeId = (id: string) => {
     const next = new URLSearchParams(searchParams);
@@ -94,6 +99,13 @@ function AdminWorkReports() {
   const [showFilters, setShowFilters] = useState(true);
   const [showEmployeePanel, setShowEmployeePanel] = useState(true);
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
+  const [resendCc, setResendCc] = useState('');
+
+  const openReportModal = (r: any) => {
+    setSelectedReport(r);
+    const match = typeof r?.emailSentTo === 'string' ? /Cc:\s*(.+)$/i.exec(r.emailSentTo) : null;
+    setResendCc(match?.[1]?.trim() || 'chidambaram.ms@gmail.com, mickyrocky@gmail.com');
+  };
 
   const { data: employeesData } = useQuery({
     queryKey: ['employees-work-reports-filter'],
@@ -237,7 +249,7 @@ function AdminWorkReports() {
       render: (r: any) => (
         <button
           type="button"
-          onClick={() => setSelectedReport(r)}
+          onClick={() => openReportModal(r)}
           className="text-left text-xs max-w-[380px] whitespace-pre-wrap line-clamp-3 cursor-pointer hover:underline"
           style={{ color: 'var(--text-primary)' }}
           title="Click to read full report"
@@ -285,6 +297,16 @@ function AdminWorkReports() {
         </span>
       ),
     },
+    {
+      key: 'emailStatus',
+      header: 'Email Status',
+      render: (r: any) => (
+        <div className="flex items-center gap-1.5">
+          <EmailStatusPill report={r} />
+          <ResendEmailButton reportId={r.id} queryKey={['daily-work-reports-admin']} />
+        </div>
+      ),
+    },
   ];
 
   const inputStyle = {
@@ -323,6 +345,21 @@ function AdminWorkReports() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {user?.employee?.id && (
+              <button
+                type="button"
+                onClick={() => setShowMailModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer"
+                style={{
+                  background: 'rgba(13,148,136,0.1)',
+                  borderColor: 'rgba(13,148,136,0.3)',
+                  color: '#0D9488',
+                }}
+              >
+                <Mail size={13} />
+                My Personal Mail
+              </button>
+            )}
             <ExpandButton
               expanded={showEmployeePanel}
               onClick={() => setShowEmployeePanel((s) => !s)}
@@ -668,6 +705,49 @@ function AdminWorkReports() {
               {selectedReport.content}
             </p>
 
+            {selectedReport.emailStatus && (
+              <div
+                className="p-3 rounded-xl border space-y-2"
+                style={{ background: 'var(--surface-alt)', borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                    <Mail size={13} /> Email Delivery
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <EmailStatusPill report={selectedReport} />
+                    <ResendEmailButton
+                      reportId={selectedReport.id}
+                      cc={resendCc}
+                      queryKey={['daily-work-reports-admin']}
+                    />
+                  </div>
+                </div>
+                {selectedReport.emailSentFrom && (
+                  <div style={{ color: 'var(--text-secondary)' }}>From: {selectedReport.emailSentFrom}</div>
+                )}
+                {selectedReport.emailSentTo && (
+                  <div style={{ color: 'var(--text-secondary)' }}>{selectedReport.emailSentTo}</div>
+                )}
+                {selectedReport.emailError && (
+                  <div className="text-rose-500 font-medium">Error: {selectedReport.emailError}</div>
+                )}
+                <div className="pt-1">
+                  <label className="block text-[10px] font-bold uppercase opacity-70 mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Edit CC for Resend (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={resendCc}
+                    onChange={(e) => setResendCc(e.target.value)}
+                    placeholder="chidambaram.ms@gmail.com, mickyrocky@gmail.com"
+                    className="w-full px-2.5 py-1.5 rounded-lg border text-xs"
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+            )}
+
             {selectedReport.attendanceLog?.noWorkReason && (
               <div
                 className="p-3 rounded-xl border font-semibold"
@@ -682,6 +762,9 @@ function AdminWorkReports() {
             )}
           </div>
         )}
+      </Modal>
+      <Modal open={showMailModal} onClose={() => setShowMailModal(false)} title="My Personal Mail Connection" size="lg">
+        <PersonalMailCard onChanged={() => setShowMailModal(false)} />
       </Modal>
     </div>
   );
@@ -783,6 +866,16 @@ function EmployeeWorkReports() {
         </span>
       ),
     },
+    {
+      key: 'emailStatus',
+      header: 'Mail Delivery',
+      render: (r: any) => (
+        <div className="flex items-center gap-1.5">
+          <EmailStatusPill report={r} />
+          <ResendEmailButton reportId={r.id} queryKey={['my-daily-work-reports', myEmpId]} />
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -879,6 +972,9 @@ function EmployeeWorkReports() {
         </div>
       </ExpandableCard>
 
+      {/* Personal Mail Auto-Send Connection */}
+      <PersonalMailCard />
+
       {/* Submitted History */}
       <div
         className="rounded-2xl border p-5 sm:p-6 shadow-sm min-h-[240px] space-y-4"
@@ -909,6 +1005,74 @@ function EmployeeWorkReports() {
         )}
       </div>
     </div>
+  );
+}
+
+function EmailStatusPill({ report }: { report: any }) {
+  const status = report?.emailStatus;
+  if (!status) {
+    return (
+      <span className="text-[10px] px-2 py-0.5 rounded-full border font-semibold opacity-70" style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}>
+        Not Sent
+      </span>
+    );
+  }
+  const tone =
+    status === 'SENT'
+      ? { bg: 'var(--success-bg)', border: 'var(--success-border)', text: 'var(--success-text)', label: 'Sent' }
+      : status === 'FAILED'
+        ? { bg: 'var(--danger-bg)', border: 'var(--danger-border)', text: 'var(--danger-text)', label: 'Failed' }
+        : { bg: 'var(--warning-bg)', border: 'var(--warning-border)', text: 'var(--warning-text)', label: 'Skipped' };
+
+  return (
+    <span
+      title={report.emailError || report.emailSentTo || status}
+      className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border font-bold uppercase tracking-wider"
+      style={{ background: tone.bg, borderColor: tone.border, color: tone.text }}
+    >
+      <Mail size={10} />
+      {tone.label}
+    </span>
+  );
+}
+
+function ResendEmailButton({
+  reportId,
+  cc,
+  queryKey,
+}: {
+  reportId: string;
+  cc?: string;
+  queryKey: any[];
+}) {
+  const { success: toastSuccess, error: toastError } = useToast();
+  const qc = useQueryClient();
+  const resend = useMutation({
+    mutationFn: () => attendanceApiExt.resendDailyReportEmail(reportId, cc),
+    onSuccess: () => {
+      toastSuccess('Daily work report emailed successfully.');
+      qc.invalidateQueries({ queryKey });
+    },
+    onError: (e: any) => {
+      toastError(e?.message || 'Could not email daily work report');
+      qc.invalidateQueries({ queryKey });
+    },
+  });
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        resend.mutate();
+      }}
+      disabled={resend.isPending}
+      title="Send / Resend Daily Work Report email"
+      className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] hover:border-emerald-500/40 disabled:opacity-50 cursor-pointer"
+      style={{ color: 'var(--text-primary)' }}
+    >
+      <RefreshCw size={10} className={resend.isPending ? 'animate-spin' : ''} />
+      {resend.isPending ? 'Sending' : 'Send'}
+    </button>
   );
 }
 

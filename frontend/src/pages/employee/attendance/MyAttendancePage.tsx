@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { 
   Fingerprint, Play, Square, RefreshCw, Send, MapPin, Navigation, AlertTriangle,
-  FileText, Clock
+  FileText, Clock, Mail
 } from 'lucide-react';
 import { attendanceApi, attendanceApiExt } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
@@ -60,6 +60,8 @@ export default function MyAttendancePage() {
   // Checkout / daily work report
   const [showCheckout, setShowCheckout] = useState(false);
   const [reportContent, setReportContent] = useState('');
+  const [ccEmails, setCcEmails] = useState('chidambaram.ms@gmail.com, mickyrocky@gmail.com');
+  const [ccTouched, setCcTouched] = useState(false);
   const [noWorkReason, setNoWorkReason] = useState('');
   const [nowTick, setNowTick] = useState(() => getServerNow());
 
@@ -205,13 +207,32 @@ export default function MyAttendancePage() {
     queryClient.invalidateQueries({ queryKey: ['my-daily-work-reports', myEmpId] });
   };
 
+  const { data: mailConfig } = useQuery({
+    queryKey: ['my-mail-config'],
+    queryFn: () => attendanceApiExt.getMyMailConfig(),
+    enabled: Boolean(myEmpId),
+  });
+
+  useEffect(() => {
+    if (!mailConfig || ccTouched) return;
+    if (Array.isArray(mailConfig.effectiveCc)) {
+      setCcEmails(mailConfig.effectiveCc.join(', '));
+    }
+  }, [mailConfig, ccTouched]);
+
   const checkOutMutation = useMutation({
-    mutationFn: ({ logId, report }: { logId: string; report?: string }) =>
-      attendanceApi.checkOut(logId, report?.trim() ? { reportContent: report.trim() } : undefined),
+    mutationFn: ({ logId, report, cc }: { logId: string; report?: string; cc?: string }) =>
+      attendanceApi.checkOut(
+        logId,
+        report?.trim()
+          ? { reportContent: report.trim(), ...(cc !== undefined ? { cc } : {}) }
+          : undefined,
+      ),
     onSuccess: (_data, vars) => {
       invalidateAttendance();
       setShowCheckout(false);
       setReportContent('');
+      setCcTouched(false);
       toastSuccess(vars.report?.trim() ? 'Checked out — daily work report saved' : 'Successfully Checked Out');
     },
     onError: (err: any) => toastError(err.message || 'Failed to check out'),
@@ -452,9 +473,60 @@ export default function MyAttendancePage() {
                     placeholder="e.g. Completed onboarding docs for 3 candidates; reviewed payroll variance report; client follow-ups…"
                     className="w-full bg-[var(--surface-alt)] text-sm text-[var(--text-primary)] px-3 py-2 rounded-lg border border-[var(--border)] focus:outline-none resize-none"
                   />
+                  <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-[11px] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[var(--text-muted)]">
+                        <Mail size={13} className={mailConfig?.isConnected ? 'text-emerald-500' : 'text-amber-500'} />
+                        {mailConfig?.isConnected ? (
+                          <span>
+                            Will auto-email from <strong className="text-[var(--text-primary)]">{mailConfig.email}</strong> to{' '}
+                            <strong className="text-[var(--text-primary)]">{mailConfig?.defaults?.to || 'hello@lordsandkingsagro.com'}</strong>
+                          </span>
+                        ) : (
+                          <span>
+                            Personal mail not connected — report saves to HRMS without auto-emailing.
+                          </span>
+                        )}
+                      </div>
+                      {!mailConfig?.isConnected && (
+                        <button
+                          type="button"
+                          onClick={() => navigate('/my-profile')}
+                          className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          Connect Mail →
+                        </button>
+                      )}
+                    </div>
+
+                    {mailConfig?.isConnected && (
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                          CC Recipients (editable, comma-separated)
+                        </label>
+                        <input
+                          type="text"
+                          value={ccEmails}
+                          onChange={(e) => {
+                            setCcTouched(true);
+                            setCcEmails(e.target.value);
+                          }}
+                          placeholder="chidambaram.ms@gmail.com, mickyrocky@gmail.com"
+                          className="w-full bg-[var(--surface)] text-xs text-[var(--text-primary)] px-2.5 py-1.5 rounded-lg border border-[var(--border)] focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <button
-                  onClick={() => activeLog && checkOutMutation.mutate({ logId: activeLog.id, report: reportContent })}
+                  onClick={() =>
+                    activeLog &&
+                    checkOutMutation.mutate({
+                      logId: activeLog.id,
+                      report: reportContent,
+                      cc: mailConfig?.isConnected ? ccEmails : undefined,
+                    })
+                  }
                   disabled={checkOutMutation.isPending || reportContent.trim().length < 3}
                   title={reportContent.trim().length < 3 ? 'Enter your daily work report before checking out' : 'Submit report and check out'}
                   className="w-full flex items-center justify-center gap-2 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"

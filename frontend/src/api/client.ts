@@ -513,7 +513,7 @@ export const attendanceApi = {
     const mac = data.macAddress || getDeviceContext().macAddress;
     return api<any>('/attendance/check-in', { method: 'POST', body: JSON.stringify({ ...data, ...(mac ? { macAddress: mac } : {}) }) });
   },
-  checkOut: (logId: string, data?: { reportContent?: string; lat?: number; lng?: number }) =>
+  checkOut: (logId: string, data?: { reportContent?: string; cc?: string | string[]; lat?: number; lng?: number }) =>
     api<any>(`/attendance/check-out/${logId}`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
   /** "No Work" checkout — allowed only after 18:30 and notifies Admin + HR. */
   checkOutNoWork: (logId: string, reason: string) =>
@@ -1200,6 +1200,37 @@ export const attendanceApiExt = {
     return api<any[]>(`/attendance/daily-report?${qs.toString()}`);
   },
   getDailyReport: (id: string) => api<any>(`/attendance/daily-report/${id}`),
+  resendDailyReportEmail: (id: string, cc?: string | string[]) =>
+    api<any>(`/attendance/daily-report/${id}/resend-email`, {
+      method: 'POST',
+      body: JSON.stringify(cc !== undefined ? { cc } : {}),
+    }),
+  getMyMailConfig: () => api<any>('/attendance/daily-report/mail-config'),
+  connectMyMail: (data: {
+    provider?: 'gmail' | 'outlook' | 'zoho' | 'hostinger' | 'custom';
+    email?: string;
+    password?: string;
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecure?: boolean;
+    customCc?: string | null;
+  }) =>
+    api<any>('/attendance/daily-report/mail-config', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateMyCc: (customCc: string | null) =>
+    api<any>('/attendance/daily-report/mail-config/cc', {
+      method: 'POST',
+      body: JSON.stringify({ customCc }),
+    }),
+  testMyMail: (to?: string) =>
+    api<any>('/attendance/daily-report/mail-config/test', {
+      method: 'POST',
+      body: JSON.stringify(to ? { to } : {}),
+    }),
+  disconnectMyMail: () =>
+    api<any>('/attendance/daily-report/mail-config', { method: 'DELETE' }),
 
   getMonthlySummary: (employeeId: string, year?: number, month?: number) => {
     const qs = new URLSearchParams();

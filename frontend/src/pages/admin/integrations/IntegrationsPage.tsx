@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { Plug, Power, PowerOff, Loader2, Workflow, Bell, Wallet, FileSpreadsheet } from 'lucide-react';
+import { Plug, Power, PowerOff, Loader2, Workflow, Bell, Wallet, FileSpreadsheet, Mail, Save, CheckCircle2 } from 'lucide-react';
 import { integrationsApi } from '../../../api/client';
 import { useToast } from '../../../components/ui/ToastProvider';
 
@@ -12,6 +13,36 @@ const INTEGRATION_PROVIDERS = [
 
 export default function IntegrationsPage() {
   const { success: toastSuccess, error: toastError } = useToast();
+  const [dailyReportTo, setDailyReportTo] = useState('hello@lordsandkingsagro.com');
+  const [dailyReportCc, setDailyReportCc] = useState('chidambaram.ms@gmail.com, mickyrocky@gmail.com');
+  const [dailyReportAutoSend, setDailyReportAutoSend] = useState(true);
+
+  const { data: smtpConfig } = useQuery({
+    queryKey: ['integration-smtp-config'],
+    queryFn: () => integrationsApi.getConfig('smtp'),
+  });
+
+  useEffect(() => {
+    if (!smtpConfig) return;
+    setDailyReportTo(smtpConfig.dailyReportTo || 'hello@lordsandkingsagro.com');
+    setDailyReportCc(
+      Array.isArray(smtpConfig.dailyReportCc)
+        ? smtpConfig.dailyReportCc.join(', ')
+        : smtpConfig.dailyReportCc || 'chidambaram.ms@gmail.com, mickyrocky@gmail.com',
+    );
+    setDailyReportAutoSend(smtpConfig.dailyReportAutoSend !== false);
+  }, [smtpConfig]);
+
+  const saveSmtpMutation = useMutation({
+    mutationFn: () =>
+      integrationsApi.saveConfig('smtp', {
+        dailyReportTo: dailyReportTo.trim(),
+        dailyReportCc: dailyReportCc.trim(),
+        dailyReportAutoSend,
+      }),
+    onSuccess: () => toastSuccess('Daily Work Report email recipients saved.'),
+    onError: (e: any) => toastError(e?.message || 'Failed to save SMTP routing'),
+  });
   
   const { data: activeList, refetch, isLoading } = useQuery({
     queryKey: ['integrations-list'],
@@ -113,6 +144,74 @@ export default function IntegrationsPage() {
           })}
         </div>
       )}
+
+      {/* Daily Work Report Email Routing (Company Defaults) */}
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 shrink-0">
+              <Mail size={22} />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
+                Daily Work Report Email Routing
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+                  <CheckCircle2 size={11} /> Checkout Auto-Send
+                </span>
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-1">
+                When an employee submits their daily work report at checkout, it is emailed from their connected personal mail to these recipients.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => saveSmtpMutation.mutate()}
+            disabled={saveSmtpMutation.isPending}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-60 transition shadow-sm"
+          >
+            {saveSmtpMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            Save Email Routing
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+              Primary Recipient (To)
+            </label>
+            <input
+              type="email"
+              value={dailyReportTo}
+              onChange={(e) => setDailyReportTo(e.target.value)}
+              placeholder="hello@lordsandkingsagro.com"
+              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-sm text-[var(--text-primary)]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+              CC Recipients (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={dailyReportCc}
+              onChange={(e) => setDailyReportCc(e.target.value)}
+              placeholder="chidambaram.ms@gmail.com, mickyrocky@gmail.com"
+              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-sm text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            checked={dailyReportAutoSend}
+            onChange={(e) => setDailyReportAutoSend(e.target.checked)}
+            className="rounded border-[var(--border)]"
+          />
+          Automatically email Daily Work Reports when employees check out
+        </label>
+      </div>
     </div>
   );
 }

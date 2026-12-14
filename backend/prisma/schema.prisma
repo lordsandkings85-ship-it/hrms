@@ -145,6 +145,11 @@ model DailyWorkReport {
   date            DateTime
   content         String         @db.Text
   status          String         @default("submitted") // submitted | amended
+  emailStatus     String?        // SENT | FAILED | SKIPPED
+  emailSentFrom   String?
+  emailSentTo     String?
+  emailSentAt     DateTime?
+  emailError      String?        @db.Text
   submittedAt     DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -154,6 +159,28 @@ model DailyWorkReport {
   @@unique([employeeId, date])
   @@index([companyId, date])
   @@index([employeeId, date])
+}
+
+model EmployeeMailConfig {
+  id                String    @id @default(uuid())
+  companyId         String
+  employeeId        String    @unique
+  provider          String    @default("gmail")
+  email             String
+  smtpHost          String
+  smtpPort          Int       @default(465)
+  smtpSecure        Boolean   @default(true)
+  smtpPassEncrypted String    @db.Text
+  customCc          String?   @db.Text
+  isConnected       Boolean   @default(true)
+  lastVerifiedAt    DateTime?
+  lastError         String?   @db.Text
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
 }
 
 model PermissionRequest {
@@ -388,6 +415,7 @@ model Company {
   leaveMonthlyBalances    LeaveMonthlyBalance[]
   Payslip                 Payslip[]
   dailyWorkReports        DailyWorkReport[]
+  employeeMailConfigs     EmployeeMailConfig[]
 }
 
 model CourseEnrollment {
@@ -534,6 +562,7 @@ model Employee {
   leaveMonthlyBalances    LeaveMonthlyBalance[]
   companyHistory          EmployeeCompanyHistory[]
   dailyWorkReports        DailyWorkReport[]
+  mailConfig              EmployeeMailConfig?
 
   @@unique([companyId, employeeCode])
   @@index([companyId, status])

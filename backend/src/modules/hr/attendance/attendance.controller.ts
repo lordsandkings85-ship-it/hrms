@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
@@ -6,6 +6,8 @@ import { Permissions } from '../../../common/decorators/permissions.decorator';
 import { CurrentUser, AuthUser } from '../../../common/decorators/current-user.decorator';
 import { AttendanceService } from './attendance.service';
 import { DailyWorkReportsService } from './daily-work-reports.service';
+import { EmployeeMailService, MailProviderKey } from './employee-mail.service';
+import { DailyWorkReportMailerService } from './daily-work-report-mailer.service';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('attendance')
@@ -13,6 +15,8 @@ export class AttendanceController {
   constructor(
     private attendanceService: AttendanceService,
     private dailyWorkReports: DailyWorkReportsService,
+    private employeeMail: EmployeeMailService,
+    private dailyReportMailer: DailyWorkReportMailerService,
   ) {}
 
   @Post('check-in')
@@ -60,7 +64,7 @@ export class AttendanceController {
   checkOut(
     @CurrentUser() user: AuthUser,
     @Param('logId') logId: string,
-    @Body() body?: { reportContent?: string; lat?: number; lng?: number },
+    @Body() body?: { reportContent?: string; cc?: string | string[]; lat?: number; lng?: number },
   ) {
     return this.attendanceService.checkOut(user.companyId, logId, user.userId, body || undefined);
   }
@@ -333,6 +337,57 @@ export class AttendanceController {
       { employeeId, departmentId, from, to, search, checkoutType },
       user.userId,
     );
+  }
+
+  @Get('daily-report/mail-config')
+  getMyMailConfig(@CurrentUser() user: AuthUser) {
+    return this.employeeMail.getMyConfig(user.userId);
+  }
+
+  @Post('daily-report/mail-config')
+  connectMyMail(
+    @CurrentUser() user: AuthUser,
+    @Body() body: {
+      provider?: MailProviderKey;
+      email?: string;
+      password?: string;
+      smtpHost?: string;
+      smtpPort?: number;
+      smtpSecure?: boolean;
+      customCc?: string | null;
+    },
+  ) {
+    return this.employeeMail.connectMyMail(user.userId, body);
+  }
+
+  @Post('daily-report/mail-config/cc')
+  updateMyCc(
+    @CurrentUser() user: AuthUser,
+    @Body() body?: { customCc?: string | null },
+  ) {
+    return this.employeeMail.updateMyCc(user.userId, body?.customCc ?? null);
+  }
+
+  @Post('daily-report/mail-config/test')
+  testMyMail(
+    @CurrentUser() user: AuthUser,
+    @Body() body?: { to?: string },
+  ) {
+    return this.employeeMail.sendTestMail(user.userId, body?.to);
+  }
+
+  @Delete('daily-report/mail-config')
+  disconnectMyMail(@CurrentUser() user: AuthUser) {
+    return this.employeeMail.disconnectMyMail(user.userId);
+  }
+
+  @Post('daily-report/:id/resend-email')
+  resendDailyReportEmail(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body?: { cc?: string | string[] },
+  ) {
+    return this.dailyReportMailer.resendForUser(user.companyId, id, user.userId, body?.cc);
   }
 
   @Get('daily-report/:id')

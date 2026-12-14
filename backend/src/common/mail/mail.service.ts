@@ -3,9 +3,21 @@ import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 
 export interface MailOptions {
-  to: string;
+  to: string | string[];
+  cc?: string | string[];
+  from?: string;
+  replyTo?: string;
   subject: string;
   html: string;
+  text?: string;
+}
+
+export interface SmtpConnectionConfig {
+  host: string;
+  port: number;
+  secure?: boolean;
+  user: string;
+  pass: string;
 }
 
 @Injectable()
@@ -26,6 +38,9 @@ export class MailService {
         port,
         secure: port === 465,
         auth: user ? { user, pass: pass || '' } : undefined,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       });
     } else {
       this.transporter = null;
@@ -36,12 +51,64 @@ export class MailService {
     return this.transporter !== null;
   }
 
+  private buildTransporter(config: SmtpConnectionConfig): Transporter {
+    const port = Number(config.port || 465);
+    const secure = config.secure !== undefined ? config.secure : port === 465;
+    return nodemailer.createTransport({
+      host: config.host,
+      port,
+      secure,
+      auth: config.user ? { user: config.user, pass: config.pass } : undefined,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+  }
+
+  async verifyConfig(config: SmtpConnectionConfig): Promise<void> {
+    const transporter = this.buildTransporter(config);
+    try {
+      await transporter.verify();
+    } finally {
+      transporter.close?.();
+    }
+  }
+
   async send(options: MailOptions): Promise<void> {
     if (!this.transporter) {
       throw new Error('SMTP is not configured. Set SMTP_HOST (and SMTP_USER/SMTP_PASS) to enable email.');
     }
-    const from = process.env.SMTP_FROM || 'no-reply@workora.app';
-    await this.transporter.sendMail({ from, to: options.to, subject: options.subject, html: options.html });
-    this.logger.log(`Email sent to ${options.to}: ${options.subject}`);
+    const from = options.from || process.env.SMTP_FROM || 'no-reply@workora.app';
+    await this.transporter.sendMail({
+      from,
+      to: options.to,
+      ...(options.cc ? { cc: options.cc } : {}),
+      ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+      subject: options.subject,
+      html: options.html,
+      ...(options.text ? { text: options.text } : {}),
+    });
+    this.logger.log(`Email sent to ${Array.isArray(options.to) ? options.to.join(', ') : options.to}: ${options.subject}`);
+  }
+
+  async sendWithConfig(config: SmtpConnectionConfig, options: MailOptions): Promise<void> {
+    const transporter = this.buildTransporter(config);
+    try {
+      const from = options.from || config.user;
+      await transporter.sendMail({
+        from,
+        to: options.to,
+        ...(options.cc ? { cc: options.cc } : {}),
+        ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+        subject: options.subject,
+        html: options.html,
+        ...(options.text ? { text: options.text } : {}),
+      });
+      this.logger.log(
+        `Email sent via ${config.user} to ${Array.isArray(options.to) ? options.to.join(', ') : options.to}: ${options.subject}`,
+      );
+    } finally {
+      transporter.close?.();
+    }
   }
 }
