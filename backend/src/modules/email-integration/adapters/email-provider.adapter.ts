@@ -1,9 +1,16 @@
-import { MailboxProvider } from '../email-integration.config';
+import {
+  GmailOAuthCredentials,
+  MailboxProvider,
+  MicrosoftOAuthCredentials,
+} from '../email-integration.config';
+
+export type ProviderOAuthCredentials = GmailOAuthCredentials | MicrosoftOAuthCredentials;
 
 export interface ProviderAuthUrlParams {
   state: string;
   codeChallenge: string;
   loginHint?: string;
+  credentials?: ProviderOAuthCredentials;
 }
 
 export interface ProviderTokenBundle {
@@ -55,11 +62,13 @@ export interface EmailProviderAdapter {
   exchangeAuthorizationCode(params: {
     code: string;
     codeVerifier: string;
+    credentials?: ProviderOAuthCredentials;
   }): Promise<ProviderTokenBundle>;
   getAuthenticatedMailbox(accessToken: string): Promise<ProviderIdentity>;
   refreshAccessToken(params: {
     encryptedCacheOrRefreshToken: string;
     currentAccessToken?: string | null;
+    credentials?: ProviderOAuthCredentials;
   }): Promise<ProviderTokenBundle>;
   sendMessage(req: ProviderSendRequest): Promise<ProviderSendResult>;
   revokeAuthorization(tokenOrRefreshToken?: string | null): Promise<void>;

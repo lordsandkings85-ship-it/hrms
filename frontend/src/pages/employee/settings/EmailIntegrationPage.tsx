@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { dailyReportsApi, emailIntegrationApi } from '../../../api/client';
 import { useToast } from '../../../components/ui/ToastProvider';
+import { useAuthStore } from '../../../store/useAuthStore';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -59,6 +60,8 @@ export default function EmailIntegrationPage() {
   const { success: toastSuccess, error: toastError } = useToast();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const authUser = useAuthStore((s) => s.user);
+  const isAdmin = Boolean(authUser?.isSuperAdmin || /admin|hr/i.test(authUser?.role?.name || ''));
 
   const [emailInput, setEmailInput] = useState('');
   const [selectedProvider, setSelectedProvider] = useState<'GMAIL' | 'MICROSOFT'>('GMAIL');
@@ -231,6 +234,12 @@ export default function EmailIntegrationPage() {
   const otpRequired = Boolean(statusData?.policy?.otpRequired);
   const resendConfigured = Boolean(statusData?.policy?.resendConfigured);
   const canAuthorizeOAuth = !otpRequired || Boolean(otpVerifiedEmail || statusData?.pendingOtpVerified);
+  const companyGmailEnabled = statusData?.policy?.companyGmailEnabled !== false;
+  const companyMsEnabled = statusData?.policy?.companyMicrosoftEnabled !== false;
+  const gmailReady = Boolean(statusData?.policy?.gmailConfigured ?? statusData?.policy?.gmailEnabled);
+  const msReady = Boolean(statusData?.policy?.microsoftConfigured ?? statusData?.policy?.microsoftEnabled);
+  const gmailButtonDisabled = !canAuthorizeOAuth || !companyGmailEnabled || !gmailReady;
+  const msButtonDisabled = !canAuthorizeOAuth || !companyMsEnabled || !msReady;
 
   const handleAddCc = () => {
     const clean = newCcEmail.trim().toLowerCase();
@@ -526,29 +535,78 @@ export default function EmailIntegrationPage() {
               <button
                 type="button"
                 onClick={() => startOAuth(() => emailIntegrationApi.connectGmail(emailInput.trim() || undefined))}
-                disabled={!canAuthorizeOAuth || statusData?.policy?.gmailEnabled === false}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] hover:border-emerald-500/50 text-sm font-bold text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
+                disabled={gmailButtonDisabled}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] hover:border-emerald-500/50 text-sm font-bold text-[var(--text-primary)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition"
               >
                 <span className="flex items-center gap-2.5">
                   <Mail size={17} className="text-rose-400" />
                   Connect Gmail (Google OAuth 2.0)
                 </span>
-                <ExternalLink size={15} className="text-[var(--text-muted)]" />
+                <span className="flex items-center gap-2">
+                  {!companyGmailEnabled ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-400">
+                      Disabled by Admin
+                    </span>
+                  ) : !gmailReady ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                      Setup Needed
+                    </span>
+                  ) : null}
+                  <ExternalLink size={15} className="text-[var(--text-muted)]" />
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => startOAuth(() => emailIntegrationApi.connectOutlook(emailInput.trim() || undefined))}
-                disabled={!canAuthorizeOAuth || statusData?.policy?.microsoftEnabled === false}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] hover:border-sky-500/50 text-sm font-bold text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
+                disabled={msButtonDisabled}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] hover:border-sky-500/50 text-sm font-bold text-[var(--text-primary)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition"
               >
                 <span className="flex items-center gap-2.5">
                   <Mail size={17} className="text-sky-400" />
                   Connect Outlook / Hotmail / Microsoft 365
                 </span>
-                <ExternalLink size={15} className="text-[var(--text-muted)]" />
+                <span className="flex items-center gap-2">
+                  {!companyMsEnabled ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-400">
+                      Disabled by Admin
+                    </span>
+                  ) : !msReady ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                      Setup Needed
+                    </span>
+                  ) : null}
+                  <ExternalLink size={15} className="text-[var(--text-muted)]" />
+                </span>
               </button>
             </div>
+
+            {((companyGmailEnabled && !gmailReady) || (companyMsEnabled && !msReady)) && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300 space-y-2">
+                <div className="font-bold flex items-center gap-1.5 text-amber-400">
+                  <AlertCircle size={14} /> OAuth App Credentials Required on Server
+                </div>
+                <p className="text-[11px] leading-relaxed">
+                  {!gmailReady && !msReady
+                    ? 'Neither Google Gmail nor Microsoft Outlook OAuth Client ID & Secret are configured yet on this backend.'
+                    : !gmailReady
+                      ? 'Google Gmail OAuth Client ID & Secret are not configured yet on this backend.'
+                      : 'Microsoft Outlook OAuth Client ID & Secret are not configured yet on this backend.'}
+                </p>
+                {isAdmin ? (
+                  <Link
+                    to="/admin/email-integration"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
+                  >
+                    Open Admin Email Setup &amp; Save Client Keys &rarr;
+                  </Link>
+                ) : (
+                  <p className="text-[11px] opacity-85">
+                    Ask your HRMS Administrator to enter the OAuth Client ID &amp; Secret under <strong>Admin &rarr; Email Integration</strong>.
+                  </p>
+                )}
+              </div>
+            )}
 
             {!canAuthorizeOAuth && (
               <p className="text-[11px] text-amber-400 flex items-center gap-1.5">

@@ -7,6 +7,7 @@ import { EmailConnectionService } from './services/email-connection.service';
 import { EmailDeliveryQueueService } from './services/email-delivery-queue.service';
 import {
   FIXED_PRIMARY_TO_EMAIL,
+  getFrontendRedirectBase,
   normalizeAndValidateCcList,
 } from './email-integration.config';
 import { renderDailyReportEmail } from './templates/daily-report-email.template';
@@ -422,5 +423,94 @@ describe('Gmail & Microsoft adapters + HTML escaping + Checkout non-blocking que
       remarksOverride: 'Completed work.',
       pendingWorkOverride: undefined,
     });
+  });
+
+  it('stores encrypted Admin OAuth credentials in Integration, masks secrets, and redirects back to allowed Vercel origin', async () => {
+    const prevEnv = { ...process.env };
+    process.env.ENCRYPTION_KEY = 'test-encryption-key-32-bytes-min!!';
+    delete process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_SECRET;
+    delete process.env.GOOGLE_REDIRECT_URI;
+
+    try {
+      let savedIntegration: any = null;
+      const challenges: any[] = [];
+      const prisma: any = {
+        integration: {
+          findUnique: jest.fn(async () => savedIntegration),
+          upsert: jest.fn(async (args: any) => {
+            savedIntegration = { companyId: 'c-1', provider: 'email_oauth_google', ...args.create };
+            return savedIntegration;
+          }),
+          deleteMany: jest.fn(async () => ({ count: 0 })),
+        },
+        user: {
+          findUnique: jest.fn(async () => ({
+            id: 'u-1',
+            companyId: 'c-1',
+            employeeId: 'e-1',
+            employee: { id: 'e-1', companyId: 'c-1', firstName: 'Hari', lastName: 'B' },
+          })),
+        },
+        companyEmailIntegrationSettings: {
+          findUnique: jest.fn(async () => ({
+            companyId: 'c-1',
+            autoSendEnabled: true,
+            employeeCanEditCc: true,
+            requireConnectedMailbox: false,
+            requireOtpVerification: false,
+            gmailEnabled: true,
+            microsoftEnabled: true,
+          })),
+        },
+        reportCcRecipient: { findMany: jest.fn(async () => [{ email: 'chidambaram.ms@gmail.com' }]) },
+        employeeEmailConnection: { findUnique: jest.fn(async () => null), upsert: jest.fn() },
+        oAuthStateChallenge: {
+          create: jest.fn(async (args: any) => {
+            challenges.push(args.data);
+            return args.data;
+          }),
+        },
+        emailAuditLog: { create: jest.fn() },
+        $transaction: jest.fn(async (ops: any[]) => ops),
+      };
+
+      const cryptoSvc = new TokenCryptoService();
+      const service = new EmailConnectionService(
+        prisma,
+        cryptoSvc,
+        new GmailProviderAdapter(),
+        new MicrosoftGraphProviderAdapter(),
+      );
+
+      const masked = await service.saveCompanyOAuthApps('c-1', 'admin-1', {
+        googleClientId: 'demo-client-id.apps.googleusercontent.com',
+        googleClientSecret: 'super-secret-value-xyz',
+        googleRedirectUri: 'https://hrms-backend-rl2c.onrender.com/api/v1/email-integration/gmail/callback',
+      });
+
+      expect(masked.google.configured).toBe(true);
+      expect(masked.google.source).toBe('COMPANY_ADMIN');
+      expect(masked.google.hasClientSecret).toBe(true);
+      expect(JSON.stringify(masked)).not.toContain('super-secret-value-xyz');
+      expect(savedIntegration.config.encryptedClientSecret.startsWith('k1:v2:')).toBe(true);
+
+      const auth = await service.beginOAuthConnect({
+        userId: 'u-1',
+        provider: 'GMAIL',
+        requestOrigin: 'https://workora-hrms.vercel.app',
+      });
+
+      expect(auth.authorizationUrl).toContain('demo-client-id.apps.googleusercontent.com');
+      expect(auth.authorizationUrl).toContain(
+        encodeURIComponent('https://hrms-backend-rl2c.onrender.com/api/v1/email-integration/gmail/callback'),
+      );
+      expect(challenges[0].redirectTarget).toBe(
+        'https://workora-hrms.vercel.app/#/settings/email-integration',
+      );
+      expect(getFrontendRedirectBase('https://evil.attacker.example')).not.toContain('evil.attacker');
+    } finally {
+      process.env = { ...prevEnv };
+    }
   });
 });

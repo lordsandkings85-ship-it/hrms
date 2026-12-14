@@ -85,14 +85,87 @@ export function normalizeAndValidateCcList(
   return out;
 }
 
-export function getFrontendRedirectBase(): string {
+const DEFAULT_FRONTEND_ORIGINS = [
+  'https://workora-hrms.vercel.app',
+  'https://workora-neon.vercel.app',
+  'https://workora-mu.vercel.app',
+];
+
+export interface GmailOAuthCredentials {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+
+export interface MicrosoftOAuthCredentials {
+  clientId: string;
+  clientSecret: string;
+  tenantId?: string;
+  redirectUri: string;
+}
+
+export function isAllowedFrontendOrigin(origin?: string | null): boolean {
+  const clean = (origin || '').trim().replace(/\/+$/, '');
+  if (!clean || !/^https?:\/\//i.test(clean)) return false;
+  if (
+    /^http:\/\/localhost(:\d+)?$/i.test(clean) ||
+    /^http:\/\/127\.0\.0\.1(:\d+)?$/i.test(clean)
+  ) {
+    return true;
+  }
+  const envOrigins = [
+    process.env.FRONTEND_URL?.trim(),
+    ...(process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()),
+    ...DEFAULT_FRONTEND_ORIGINS,
+  ]
+    .filter((o): o is string => Boolean(o && /^https?:\/\//i.test(o)))
+    .map((o) => o.replace(/\/+$/, ''));
+  return envOrigins.includes(clean);
+}
+
+export function getFrontendRedirectBase(requestOrigin?: string | null): string {
+  const cleanReqOrigin = (requestOrigin || '').trim().replace(/\/+$/, '');
+  if (isAllowedFrontendOrigin(cleanReqOrigin)) return cleanReqOrigin;
+
   const fromEnv = process.env.FRONTEND_URL?.trim();
   if (fromEnv && /^https?:\/\//i.test(fromEnv)) return fromEnv.replace(/\/+$/, '');
   const firstCors = (process.env.CORS_ORIGINS || '')
     .split(',')
     .map((o) => o.trim())
     .find((o) => /^https?:\/\//i.test(o));
-  return (firstCors || 'http://localhost:5173').replace(/\/+$/, '');
+  if (firstCors) return firstCors.replace(/\/+$/, '');
+
+  return process.env.NODE_ENV === 'production'
+    ? 'https://workora-hrms.vercel.app'
+    : 'http://localhost:5173';
+}
+
+export function deriveBackendCallbackUri(
+  provider: MailboxProvider,
+  requestProto?: string | null,
+  requestHost?: string | null,
+): string {
+  const path =
+    provider === 'MICROSOFT'
+      ? '/api/v1/email-integration/outlook/callback'
+      : '/api/v1/email-integration/gmail/callback';
+  const pub = process.env.BACKEND_PUBLIC_URL?.trim();
+  if (pub && /^https?:\/\//i.test(pub)) {
+    return `${pub.replace(/\/+$/, '')}${path}`;
+  }
+  const host = (requestHost || '').trim();
+  if (host && /^[a-z0-9.-]+(:\d+)?$/i.test(host)) {
+    const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+    const proto = requestProto && /^https?$/i.test(requestProto.trim())
+      ? requestProto.trim().toLowerCase()
+      : isLocal
+        ? 'http'
+        : 'https';
+    return `${proto}://${host}${path}`;
+  }
+  return process.env.NODE_ENV === 'production'
+    ? `https://hrms-backend-rl2c.onrender.com${path}`
+    : `http://localhost:5000${path}`;
 }
 
 export function inspectEmailIntegrationEnv() {

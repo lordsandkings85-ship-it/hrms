@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfidentialClientApplication, ICachePlugin, TokenCacheContext } from '@azure/msal-node';
-import { normalizeEmail } from '../email-integration.config';
+import { MicrosoftOAuthCredentials, normalizeEmail } from '../email-integration.config';
 import {
   EmailProviderAdapter,
   EmailProviderError,
@@ -60,11 +60,11 @@ function classifyMsalError(err: any): EmailProviderError {
 export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
   readonly provider = 'MICROSOFT' as const;
 
-  private getConfig() {
-    const clientId = process.env.MICROSOFT_CLIENT_ID?.trim() || '';
-    const clientSecret = process.env.MICROSOFT_CLIENT_SECRET?.trim() || '';
-    const tenantId = process.env.MICROSOFT_TENANT_ID?.trim() || 'common';
-    const redirectUri = process.env.MICROSOFT_REDIRECT_URI?.trim() || '';
+  private getConfig(override?: Partial<MicrosoftOAuthCredentials>) {
+    const clientId = (override?.clientId ?? process.env.MICROSOFT_CLIENT_ID)?.trim() || '';
+    const clientSecret = (override?.clientSecret ?? process.env.MICROSOFT_CLIENT_SECRET)?.trim() || '';
+    const tenantId = (override?.tenantId ?? process.env.MICROSOFT_TENANT_ID)?.trim() || 'common';
+    const redirectUri = (override?.redirectUri ?? process.env.MICROSOFT_REDIRECT_URI)?.trim() || '';
     return {
       clientId,
       clientSecret,
@@ -74,23 +74,26 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
     };
   }
 
-  isConfigured(): boolean {
-    const { clientId, clientSecret, redirectUri } = this.getConfig();
+  isConfigured(override?: Partial<MicrosoftOAuthCredentials>): boolean {
+    const { clientId, clientSecret, redirectUri } = this.getConfig(override);
     return Boolean(clientId && clientSecret && redirectUri);
   }
 
-  private assertConfigured() {
-    const cfg = this.getConfig();
+  private assertConfigured(override?: Partial<MicrosoftOAuthCredentials>) {
+    const cfg = this.getConfig(override);
     if (!cfg.clientId || !cfg.clientSecret || !cfg.redirectUri) {
       throw new BadRequestException(
-        'Microsoft Outlook OAuth is not configured on the server (MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET / MICROSOFT_REDIRECT_URI).',
+        'Microsoft Outlook OAuth is not configured on the server (set Client ID / Client Secret in Admin -> Email Integration or backend env vars).',
       );
     }
     return cfg;
   }
 
-  private buildMsalApp(cacheSerialized?: string | null) {
-    const cfg = this.assertConfigured();
+  private buildMsalApp(
+    cacheSerialized?: string | null,
+    override?: Partial<MicrosoftOAuthCredentials>,
+  ) {
+    const cfg = this.assertConfigured(override);
     const cache = createInMemoryCachePlugin(cacheSerialized);
     const app = new ConfidentialClientApplication({
       auth: {
@@ -106,7 +109,7 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
   }
 
   async getAuthorizationUrl(params: ProviderAuthUrlParams): Promise<string> {
-    const { app, cfg } = this.buildMsalApp();
+    const { app, cfg } = this.buildMsalApp(undefined, params.credentials as MicrosoftOAuthCredentials | undefined);
     return app.getAuthCodeUrl({
       scopes: MICROSOFT_OAUTH_SCOPES,
       redirectUri: cfg.redirectUri,
@@ -121,8 +124,9 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
   async exchangeAuthorizationCode(params: {
     code: string;
     codeVerifier: string;
+    credentials?: MicrosoftOAuthCredentials;
   }): Promise<ProviderTokenBundle> {
-    const { app, cfg, exportCache } = this.buildMsalApp();
+    const { app, cfg, exportCache } = this.buildMsalApp(undefined, params.credentials);
     try {
       const result = await app.acquireTokenByCode({
         code: params.code,
@@ -169,8 +173,16 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
 
   async refreshAccessToken(params: {
     encryptedCacheOrRefreshToken: string;
+    credentials?: MicrosoftOAuthCredentials;
   }): Promise<ProviderTokenBundle> {
-    const { app, exportCache } = this.buildMsalApp(params.encryptedCacheOrRefreshToken);
+    const cfg = this.getConfig(params.credentials);
+    if (!cfg.clientId || !cfg.clientSecret) {
+      throw new BadRequestException('Microsoft Outlook OAuth credentials are not configured on the server.');
+    }
+    const { app, exportCache } = this.buildMsalApp(params.encryptedCacheOrRefreshToken, {
+      ...cfg,
+      redirectUri: cfg.redirectUri || 'http://localhost',
+    });
     try {
       const accounts = await app.getTokenCache().getAllAccounts();
       if (!accounts || accounts.length === 0) {

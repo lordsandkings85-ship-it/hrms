@@ -7,11 +7,33 @@ import { EmailConnectionService } from '../services/email-connection.service';
 import { ResendOtpService } from '../services/resend-otp.service';
 import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
 import { RequestOtpDto, UpdateEmployeeCcDto, VerifyOtpDto } from '../dto/email-integration.dto';
+import { deriveBackendCallbackUri, MailboxProvider } from '../email-integration.config';
 
 function clientIp(req: Request): string | undefined {
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
   return req.ip;
+}
+
+function requestOriginHint(req: Request): string | undefined {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.trim()) return origin.trim();
+  const referer = req.headers.referer;
+  if (typeof referer === 'string' && /^https?:\/\//i.test(referer)) {
+    try {
+      return new URL(referer).origin;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function requestCallbackUri(req: Request, provider: MailboxProvider): string {
+  const xfProto = req.headers['x-forwarded-proto'];
+  const proto = typeof xfProto === 'string' && xfProto.trim() ? xfProto.split(',')[0].trim() : req.protocol;
+  const host = (req.get('host') || '').trim();
+  return deriveBackendCallbackUri(provider, proto, host);
 }
 
 @Controller('email-integration')
@@ -63,12 +85,18 @@ export class EmailIntegrationController {
 
   @UseGuards(JwtAuthGuard)
   @Post('gmail/connect')
-  connectGmail(@CurrentUser() user: AuthUser, @Body() body?: { emailHint?: string }) {
+  connectGmail(
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+    @Body() body?: { emailHint?: string },
+  ) {
     return this.connections.beginOAuthConnect({
       userId: user.userId,
       provider: 'GMAIL',
       isReconnect: false,
       emailHint: body?.emailHint,
+      requestOrigin: requestOriginHint(req),
+      callbackRedirectUri: requestCallbackUri(req, 'GMAIL'),
     });
   }
 
@@ -78,6 +106,7 @@ export class EmailIntegrationController {
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @Query('error_description') errorDescription: string | undefined,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
     const result = await this.connections.handleOAuthCallback({
@@ -86,18 +115,25 @@ export class EmailIntegrationController {
       state,
       error,
       errorDescription,
+      callbackRedirectUri: requestCallbackUri(req, 'GMAIL'),
     });
     return res.redirect(result.redirectUrl);
   }
 
   @UseGuards(JwtAuthGuard)
   @Post('outlook/connect')
-  connectOutlook(@CurrentUser() user: AuthUser, @Body() body?: { emailHint?: string }) {
+  connectOutlook(
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+    @Body() body?: { emailHint?: string },
+  ) {
     return this.connections.beginOAuthConnect({
       userId: user.userId,
       provider: 'MICROSOFT',
       isReconnect: false,
       emailHint: body?.emailHint,
+      requestOrigin: requestOriginHint(req),
+      callbackRedirectUri: requestCallbackUri(req, 'MICROSOFT'),
     });
   }
 
@@ -107,6 +143,7 @@ export class EmailIntegrationController {
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @Query('error_description') errorDescription: string | undefined,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
     const result = await this.connections.handleOAuthCallback({
@@ -115,6 +152,7 @@ export class EmailIntegrationController {
       state,
       error,
       errorDescription,
+      callbackRedirectUri: requestCallbackUri(req, 'MICROSOFT'),
     });
     return res.redirect(result.redirectUrl);
   }
@@ -123,11 +161,18 @@ export class EmailIntegrationController {
   @Post('reconnect')
   async reconnect(
     @CurrentUser() user: AuthUser,
+    @Req() req: Request,
     @Body() body?: { provider?: 'GMAIL' | 'MICROSOFT' },
   ) {
     const status = await this.connections.getStatus(user.userId);
     const provider = body?.provider || status.provider || 'GMAIL';
-    return this.connections.beginOAuthConnect({ userId: user.userId, provider, isReconnect: true });
+    return this.connections.beginOAuthConnect({
+      userId: user.userId,
+      provider,
+      isReconnect: true,
+      requestOrigin: requestOriginHint(req),
+      callbackRedirectUri: requestCallbackUri(req, provider),
+    });
   }
 
   @UseGuards(JwtAuthGuard)

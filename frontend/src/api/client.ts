@@ -1568,6 +1568,8 @@ export const adminEmailIntegrationApi = {
   getSettings: () => api<any>('/admin/email-integration/settings'),
   updateSettings: (data: Record<string, unknown>) =>
     api<any>('/admin/email-integration/settings', { method: 'PUT', body: JSON.stringify(data) }),
+  updateOAuthApps: (data: Record<string, unknown>) =>
+    api<any>('/admin/email-integration/oauth-apps', { method: 'PUT', body: JSON.stringify(data) }),
   listConnections: (params: { status?: string; page?: number; pageSize?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set('status', params.status);

@@ -8,20 +8,25 @@ import {
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
   DEFAULT_CC_RECIPIENTS,
+  deriveBackendCallbackUri,
   FIXED_PRIMARY_TO_EMAIL,
   getFrontendRedirectBase,
+  GmailOAuthCredentials,
   inspectEmailIntegrationEnv,
   MailboxProvider,
+  MicrosoftOAuthCredentials,
   normalizeAndValidateCcList,
   normalizeEmail,
 } from '../email-integration.config';
-import { EmailProviderAdapter, EmailProviderError } from '../adapters/email-provider.adapter';
+import { EmailProviderAdapter, EmailProviderError, ProviderOAuthCredentials } from '../adapters/email-provider.adapter';
 import { GmailProviderAdapter } from '../adapters/gmail-provider.adapter';
 import { MicrosoftGraphProviderAdapter } from '../adapters/microsoft-graph-provider.adapter';
 import { TokenCryptoService } from './token-crypto.service';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OTP_VERIFICATION_VALIDITY_MS = 30 * 60 * 1000;
+export const OAUTH_APP_GOOGLE_PROVIDER = 'email_oauth_google';
+export const OAUTH_APP_MICROSOFT_PROVIDER = 'email_oauth_microsoft';
 
 @Injectable()
 export class EmailConnectionService {
@@ -98,9 +103,264 @@ export class EmailConnectionService {
     return { settings, defaultCc: defaultCc.map((r) => r.email) };
   }
 
+  private async readStoredOAuthAppConfig(companyId: string, provider: MailboxProvider): Promise<Record<string, any> | null> {
+    if (!this.prisma.integration?.findUnique) return null;
+    const key = provider === 'GMAIL' ? OAUTH_APP_GOOGLE_PROVIDER : OAUTH_APP_MICROSOFT_PROVIDER;
+    const row = await this.prisma.integration
+      .findUnique({
+        where: { companyId_provider: { companyId, provider: key } },
+      })
+      .catch(() => null);
+    if (!row || !row.config || typeof row.config !== 'object') return null;
+    return row.config as Record<string, any>;
+  }
+
+  async resolveEffectiveOAuthCredentials(
+    companyId: string,
+    provider: MailboxProvider,
+    fallbackRedirectUri?: string,
+  ): Promise<{ credentials: ProviderOAuthCredentials; source: 'ENV' | 'COMPANY_ADMIN' } | null> {
+    const stored = await this.readStoredOAuthAppConfig(companyId, provider);
+    if (provider === 'GMAIL') {
+      const envId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+      const envSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+      const envRedirect = process.env.GOOGLE_REDIRECT_URI?.trim() || '';
+      const storedRedirect = typeof stored?.redirectUri === 'string' ? stored.redirectUri.trim() : '';
+      const redirectUri = envRedirect || storedRedirect || fallbackRedirectUri || deriveBackendCallbackUri('GMAIL');
+      if (envId && envSecret) {
+        return {
+          source: 'ENV',
+          credentials: { clientId: envId, clientSecret: envSecret, redirectUri } satisfies GmailOAuthCredentials,
+        };
+      }
+      const dbId = typeof stored?.clientId === 'string' ? stored.clientId.trim() : '';
+      const encSecret = typeof stored?.encryptedClientSecret === 'string' ? stored.encryptedClientSecret.trim() : '';
+      if (dbId && encSecret) {
+        try {
+          const clientSecret = this.cryptoSvc.decrypt(encSecret);
+          if (clientSecret) {
+            return {
+              source: 'COMPANY_ADMIN',
+              credentials: { clientId: dbId, clientSecret, redirectUri } satisfies GmailOAuthCredentials,
+            };
+          }
+        } catch (err: any) {
+          this.logger.warn(`Failed to decrypt company Google OAuth secret for ${companyId}: ${err?.message || err}`);
+        }
+      }
+      return null;
+    }
+
+    const envId = process.env.MICROSOFT_CLIENT_ID?.trim() || '';
+    const envSecret = process.env.MICROSOFT_CLIENT_SECRET?.trim() || '';
+    const envTenant = process.env.MICROSOFT_TENANT_ID?.trim() || 'common';
+    const envRedirect = process.env.MICROSOFT_REDIRECT_URI?.trim() || '';
+    const storedRedirect = typeof stored?.redirectUri === 'string' ? stored.redirectUri.trim() : '';
+    const redirectUri = envRedirect || storedRedirect || fallbackRedirectUri || deriveBackendCallbackUri('MICROSOFT');
+    if (envId && envSecret) {
+      return {
+        source: 'ENV',
+        credentials: {
+          clientId: envId,
+          clientSecret: envSecret,
+          tenantId: envTenant,
+          redirectUri,
+        } satisfies MicrosoftOAuthCredentials,
+      };
+    }
+    const dbId = typeof stored?.clientId === 'string' ? stored.clientId.trim() : '';
+    const encSecret = typeof stored?.encryptedClientSecret === 'string' ? stored.encryptedClientSecret.trim() : '';
+    const dbTenant = (typeof stored?.tenantId === 'string' ? stored.tenantId.trim() : '') || 'common';
+    if (dbId && encSecret) {
+      try {
+        const clientSecret = this.cryptoSvc.decrypt(encSecret);
+        if (clientSecret) {
+          return {
+            source: 'COMPANY_ADMIN',
+            credentials: {
+              clientId: dbId,
+              clientSecret,
+              tenantId: dbTenant,
+              redirectUri,
+            } satisfies MicrosoftOAuthCredentials,
+          };
+        }
+      } catch (err: any) {
+        this.logger.warn(`Failed to decrypt company Microsoft OAuth secret for ${companyId}: ${err?.message || err}`);
+      }
+    }
+    return null;
+  }
+
+  async getMaskedCompanyOAuthApps(companyId: string, fallbackGoogleRedirect?: string, fallbackMsRedirect?: string) {
+    const [googleStored, msStored, googleEffective, msEffective] = await Promise.all([
+      this.readStoredOAuthAppConfig(companyId, 'GMAIL'),
+      this.readStoredOAuthAppConfig(companyId, 'MICROSOFT'),
+      this.resolveEffectiveOAuthCredentials(companyId, 'GMAIL', fallbackGoogleRedirect),
+      this.resolveEffectiveOAuthCredentials(companyId, 'MICROSOFT', fallbackMsRedirect),
+    ]);
+    return {
+      google: {
+        configured: Boolean(googleEffective),
+        source: googleEffective?.source || 'NONE',
+        clientId:
+          process.env.GOOGLE_CLIENT_ID?.trim() ||
+          (typeof googleStored?.clientId === 'string' ? googleStored.clientId.trim() : '') ||
+          '',
+        redirectUri:
+          process.env.GOOGLE_REDIRECT_URI?.trim() ||
+          (typeof googleStored?.redirectUri === 'string' ? googleStored.redirectUri.trim() : '') ||
+          fallbackGoogleRedirect ||
+          deriveBackendCallbackUri('GMAIL'),
+        hasClientSecret: Boolean(
+          process.env.GOOGLE_CLIENT_SECRET?.trim() || googleStored?.encryptedClientSecret,
+        ),
+      },
+      microsoft: {
+        configured: Boolean(msEffective),
+        source: msEffective?.source || 'NONE',
+        clientId:
+          process.env.MICROSOFT_CLIENT_ID?.trim() ||
+          (typeof msStored?.clientId === 'string' ? msStored.clientId.trim() : '') ||
+          '',
+        tenantId:
+          process.env.MICROSOFT_TENANT_ID?.trim() ||
+          (typeof msStored?.tenantId === 'string' ? msStored.tenantId.trim() : '') ||
+          'common',
+        redirectUri:
+          process.env.MICROSOFT_REDIRECT_URI?.trim() ||
+          (typeof msStored?.redirectUri === 'string' ? msStored.redirectUri.trim() : '') ||
+          fallbackMsRedirect ||
+          deriveBackendCallbackUri('MICROSOFT'),
+        hasClientSecret: Boolean(
+          process.env.MICROSOFT_CLIENT_SECRET?.trim() || msStored?.encryptedClientSecret,
+        ),
+      },
+    };
+  }
+
+  async saveCompanyOAuthApps(
+    companyId: string,
+    actorId: string,
+    dto: {
+      googleClientId?: string;
+      googleClientSecret?: string;
+      googleRedirectUri?: string;
+      clearGoogle?: boolean;
+      microsoftClientId?: string;
+      microsoftClientSecret?: string;
+      microsoftTenantId?: string;
+      microsoftRedirectUri?: string;
+      clearMicrosoft?: boolean;
+    },
+  ) {
+    if (!this.prisma.integration) {
+      throw new BadRequestException('Integration storage is unavailable');
+    }
+
+    const updatedProviders: string[] = [];
+
+    if (dto.clearGoogle) {
+      await this.prisma.integration.deleteMany({
+        where: { companyId, provider: OAUTH_APP_GOOGLE_PROVIDER },
+      });
+      updatedProviders.push('GMAIL_CLEARED');
+    } else if (
+      dto.googleClientId !== undefined ||
+      dto.googleClientSecret !== undefined ||
+      dto.googleRedirectUri !== undefined
+    ) {
+      const prev = (await this.readStoredOAuthAppConfig(companyId, 'GMAIL')) || {};
+      const clientId = (dto.googleClientId !== undefined ? dto.googleClientId : prev.clientId || '').trim();
+      const redirectUri = (dto.googleRedirectUri !== undefined ? dto.googleRedirectUri : prev.redirectUri || '').trim();
+      if (redirectUri && !/^https?:\/\/[^\s]+$/i.test(redirectUri)) {
+        throw new BadRequestException('Google Redirect URI must be a valid http(s) URL');
+      }
+      const nextSecret = dto.googleClientSecret?.trim()
+        ? this.cryptoSvc.encrypt(dto.googleClientSecret.trim())
+        : prev.encryptedClientSecret || null;
+      if (!clientId) {
+        throw new BadRequestException('Google Client ID is required');
+      }
+      if (!nextSecret) {
+        throw new BadRequestException('Google Client Secret is required when configuring Gmail OAuth for the first time');
+      }
+      await this.prisma.integration.upsert({
+        where: { companyId_provider: { companyId, provider: OAUTH_APP_GOOGLE_PROVIDER } },
+        create: {
+          companyId,
+          provider: OAUTH_APP_GOOGLE_PROVIDER,
+          status: 'connected',
+          config: { clientId, encryptedClientSecret: nextSecret, redirectUri },
+        },
+        update: {
+          status: 'connected',
+          config: { clientId, encryptedClientSecret: nextSecret, redirectUri },
+        },
+      });
+      updatedProviders.push('GMAIL_SAVED');
+    }
+
+    if (dto.clearMicrosoft) {
+      await this.prisma.integration.deleteMany({
+        where: { companyId, provider: OAUTH_APP_MICROSOFT_PROVIDER },
+      });
+      updatedProviders.push('MICROSOFT_CLEARED');
+    } else if (
+      dto.microsoftClientId !== undefined ||
+      dto.microsoftClientSecret !== undefined ||
+      dto.microsoftTenantId !== undefined ||
+      dto.microsoftRedirectUri !== undefined
+    ) {
+      const prev = (await this.readStoredOAuthAppConfig(companyId, 'MICROSOFT')) || {};
+      const clientId = (dto.microsoftClientId !== undefined ? dto.microsoftClientId : prev.clientId || '').trim();
+      const tenantId = (dto.microsoftTenantId !== undefined ? dto.microsoftTenantId : prev.tenantId || 'common').trim() || 'common';
+      const redirectUri = (dto.microsoftRedirectUri !== undefined ? dto.microsoftRedirectUri : prev.redirectUri || '').trim();
+      if (redirectUri && !/^https?:\/\/[^\s]+$/i.test(redirectUri)) {
+        throw new BadRequestException('Microsoft Redirect URI must be a valid http(s) URL');
+      }
+      const nextSecret = dto.microsoftClientSecret?.trim()
+        ? this.cryptoSvc.encrypt(dto.microsoftClientSecret.trim())
+        : prev.encryptedClientSecret || null;
+      if (!clientId) {
+        throw new BadRequestException('Microsoft Client ID is required');
+      }
+      if (!nextSecret) {
+        throw new BadRequestException('Microsoft Client Secret is required when configuring Outlook OAuth for the first time');
+      }
+      await this.prisma.integration.upsert({
+        where: { companyId_provider: { companyId, provider: OAUTH_APP_MICROSOFT_PROVIDER } },
+        create: {
+          companyId,
+          provider: OAUTH_APP_MICROSOFT_PROVIDER,
+          status: 'connected',
+          config: { clientId, encryptedClientSecret: nextSecret, tenantId, redirectUri },
+        },
+        update: {
+          status: 'connected',
+          config: { clientId, encryptedClientSecret: nextSecret, tenantId, redirectUri },
+        },
+      });
+      updatedProviders.push('MICROSOFT_SAVED');
+    }
+
+    if (updatedProviders.length > 0) {
+      await this.prisma.emailAuditLog.create({
+        data: {
+          actorId,
+          companyId,
+          action: 'ADMIN_OAUTH_APP_UPDATED',
+          metadata: { changes: updatedProviders },
+        },
+      });
+    }
+
+    return this.getMaskedCompanyOAuthApps(companyId);
+  }
+
   async getStatus(userId: string) {
     const ctx = await this.resolveEmployeeContext(userId);
-    const [conn, empSettings, companyBundle, empCcRows, latestDelivery] = await Promise.all([
+    const [conn, empSettings, companyBundle, empCcRows, latestDelivery, gmailCreds, msCreds] = await Promise.all([
       this.prisma.employeeEmailConnection.findUnique({ where: { employeeId: ctx.employee.id } }),
       this.prisma.employeeReportEmailSettings.findUnique({ where: { employeeId: ctx.employee.id } }),
       this.ensureCompanySettings(ctx.companyId),
@@ -122,6 +382,8 @@ export class EmailConnectionService {
           createdAt: true,
         },
       }),
+      this.resolveEffectiveOAuthCredentials(ctx.companyId, 'GMAIL'),
+      this.resolveEffectiveOAuthCredentials(ctx.companyId, 'MICROSOFT'),
     ]);
 
     const envStatus = inspectEmailIntegrationEnv();
@@ -160,8 +422,14 @@ export class EmailConnectionService {
         requireConnectedMailbox: companyBundle.settings.requireConnectedMailbox,
         requireOtpVerification: companyBundle.settings.requireOtpVerification,
         otpRequired: Boolean(companyBundle.settings.requireOtpVerification && envStatus.resendConfigured),
-        gmailEnabled: companyBundle.settings.gmailEnabled && envStatus.gmailConfigured,
-        microsoftEnabled: companyBundle.settings.microsoftEnabled && envStatus.microsoftConfigured,
+        gmailEnabled: companyBundle.settings.gmailEnabled && Boolean(gmailCreds),
+        microsoftEnabled: companyBundle.settings.microsoftEnabled && Boolean(msCreds),
+        companyGmailEnabled: companyBundle.settings.gmailEnabled,
+        companyMicrosoftEnabled: companyBundle.settings.microsoftEnabled,
+        gmailConfigured: Boolean(gmailCreds),
+        microsoftConfigured: Boolean(msCreds),
+        gmailConfigSource: gmailCreds?.source || 'NONE',
+        microsoftConfigSource: msCreds?.source || 'NONE',
         resendConfigured: envStatus.resendConfigured,
       },
       latestDelivery,
@@ -173,6 +441,8 @@ export class EmailConnectionService {
     provider: MailboxProvider;
     isReconnect?: boolean;
     emailHint?: string;
+    requestOrigin?: string;
+    callbackRedirectUri?: string;
   }) {
     const ctx = await this.resolveEmployeeContext(params.userId);
     const { settings } = await this.ensureCompanySettings(ctx.companyId);
@@ -187,9 +457,14 @@ export class EmailConnectionService {
     }
 
     const adapter = this.getAdapter(params.provider);
-    if (!adapter.isConfigured()) {
+    const resolvedCreds = await this.resolveEffectiveOAuthCredentials(
+      ctx.companyId,
+      params.provider,
+      params.callbackRedirectUri,
+    );
+    if (!resolvedCreds) {
       throw new BadRequestException(
-        `${params.provider === 'GMAIL' ? 'Gmail' : 'Microsoft Outlook'} OAuth is not configured on the backend server.`,
+        `${params.provider === 'GMAIL' ? 'Gmail' : 'Microsoft Outlook'} OAuth credentials are not configured yet. Ask your Admin to configure Client ID & Secret under Admin -> Email Integration.`,
       );
     }
 
@@ -237,7 +512,7 @@ export class EmailConnectionService {
           provider: params.provider,
           verifiedEmail: challengeVerifiedEmail,
           codeVerifierEncrypted: this.cryptoSvc.encrypt(pkce.verifier),
-          redirectTarget: `${getFrontendRedirectBase()}/#/settings/email-integration`,
+          redirectTarget: `${getFrontendRedirectBase(params.requestOrigin)}/#/settings/email-integration`,
           expiresAt,
         },
       }),
@@ -276,6 +551,7 @@ export class EmailConnectionService {
       state,
       codeChallenge: pkce.challenge,
       loginHint,
+      credentials: resolvedCreds.credentials,
     });
 
     return { authorizationUrl, expiresAt };
@@ -287,6 +563,7 @@ export class EmailConnectionService {
     state?: string;
     error?: string;
     errorDescription?: string;
+    callbackRedirectUri?: string;
   }): Promise<{ ok: boolean; redirectUrl: string; message: string }> {
     const fallbackRedirect = `${getFrontendRedirectBase()}/#/settings/email-integration`;
 
@@ -348,10 +625,19 @@ export class EmailConnectionService {
     });
 
     try {
+      const resolvedCreds = await this.resolveEffectiveOAuthCredentials(
+        challenge.companyId,
+        params.provider,
+        params.callbackRedirectUri,
+      );
+      if (!resolvedCreds) {
+        throw new BadRequestException('OAuth provider credentials are no longer configured on the server.');
+      }
       const codeVerifier = this.cryptoSvc.decrypt(challenge.codeVerifierEncrypted);
       const bundle = await adapter.exchangeAuthorizationCode({
         code: params.code,
         codeVerifier,
+        credentials: resolvedCreds.credentials,
       });
       const identity = await adapter.getAuthenticatedMailbox(bundle.accessToken);
       const authenticatedEmail = normalizeEmail(identity.email);
@@ -508,7 +794,11 @@ export class EmailConnectionService {
 
     try {
       const refreshSecret = this.cryptoSvc.decrypt(conn.encryptedRefreshToken);
-      const bundle = await adapter.refreshAccessToken({ encryptedCacheOrRefreshToken: refreshSecret });
+      const resolvedCreds = await this.resolveEffectiveOAuthCredentials(conn.companyId, provider);
+      const bundle = await adapter.refreshAccessToken({
+        encryptedCacheOrRefreshToken: refreshSecret,
+        credentials: resolvedCreds?.credentials,
+      });
       const encryptedAccessToken = this.cryptoSvc.encrypt(bundle.accessToken);
       const nextRefreshRaw = bundle.rawCacheJson || bundle.refreshToken;
       const encryptedRefreshToken = nextRefreshRaw

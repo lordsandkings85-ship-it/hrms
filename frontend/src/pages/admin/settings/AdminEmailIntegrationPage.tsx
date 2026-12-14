@@ -43,6 +43,15 @@ export default function AdminEmailIntegrationPage() {
   const [testMode, setTestMode] = useState(false);
   const [testRecipientOverride, setTestRecipientOverride] = useState('');
 
+  // OAuth App Credentials (stored encrypted in backend; secrets are never returned on GET)
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [googleClientSecret, setGoogleClientSecret] = useState('');
+  const [googleRedirectUri, setGoogleRedirectUri] = useState('');
+  const [msClientId, setMsClientId] = useState('');
+  const [msClientSecret, setMsClientSecret] = useState('');
+  const [msTenantId, setMsTenantId] = useState('common');
+  const [msRedirectUri, setMsRedirectUri] = useState('');
+
   useEffect(() => {
     if (!settingsData) return;
     const s = settingsData.settings || {};
@@ -60,7 +69,46 @@ export default function AdminEmailIntegrationPage() {
     if (Array.isArray(settingsData.defaultCcRecipients)) {
       setDefaultCcText(settingsData.defaultCcRecipients.join(', '));
     }
+    const apps = settingsData.oauthApps;
+    if (apps?.google) {
+      setGoogleClientId(apps.google.clientId || '');
+      setGoogleRedirectUri(apps.google.redirectUri || '');
+    }
+    if (apps?.microsoft) {
+      setMsClientId(apps.microsoft.clientId || '');
+      setMsTenantId(apps.microsoft.tenantId || 'common');
+      setMsRedirectUri(apps.microsoft.redirectUri || '');
+    }
   }, [settingsData]);
+
+  const saveOAuthMut = useMutation({
+    mutationFn: () =>
+      adminEmailIntegrationApi.updateOAuthApps({
+        ...(googleClientId.trim()
+          ? {
+              googleClientId: googleClientId.trim(),
+              ...(googleClientSecret.trim() ? { googleClientSecret: googleClientSecret.trim() } : {}),
+              googleRedirectUri: googleRedirectUri.trim(),
+            }
+          : {}),
+        ...(msClientId.trim()
+          ? {
+              microsoftClientId: msClientId.trim(),
+              ...(msClientSecret.trim() ? { microsoftClientSecret: msClientSecret.trim() } : {}),
+              microsoftTenantId: msTenantId.trim() || 'common',
+              microsoftRedirectUri: msRedirectUri.trim(),
+            }
+          : {}),
+      }),
+    onSuccess: () => {
+      setGoogleClientSecret('');
+      setMsClientSecret('');
+      toastSuccess('OAuth App credentials saved & encrypted. Connect Gmail / Outlook is now ready!');
+      qc.invalidateQueries({ queryKey: ['admin-email-settings'] });
+      qc.invalidateQueries({ queryKey: ['email-integration-status'] });
+    },
+    onError: (e: any) => toastError(e?.message || 'Failed to save OAuth credentials'),
+  });
 
   const saveMut = useMutation({
     mutationFn: () =>
@@ -153,9 +201,25 @@ export default function AdminEmailIntegrationPage() {
         {/* Provider Readiness */}
         <div className="flex flex-wrap gap-2 text-xs">
           {[
-            { label: 'Resend OTP', ok: readiness.resendConfigured },
-            { label: 'Google Gmail OAuth', ok: readiness.gmailConfigured },
-            { label: 'Microsoft Graph OAuth', ok: readiness.microsoftConfigured },
+            { label: 'Resend OTP', ok: readiness.resendConfigured, note: readiness.resendConfigured ? 'Configured (Env)' : 'Optional / Off' },
+            {
+              label: 'Google Gmail OAuth',
+              ok: readiness.gmailConfigured,
+              note: readiness.gmailConfigured
+                ? readiness.gmailSource === 'ENV'
+                  ? 'Configured (Server Env)'
+                  : 'Configured (Admin DB)'
+                : 'Needs Client ID & Secret below',
+            },
+            {
+              label: 'Microsoft Graph OAuth',
+              ok: readiness.microsoftConfigured,
+              note: readiness.microsoftConfigured
+                ? readiness.microsoftSource === 'ENV'
+                  ? 'Configured (Server Env)'
+                  : 'Configured (Admin DB)'
+                : 'Needs Client ID & Secret below',
+            },
           ].map((item) => (
             <span
               key={item.label}
@@ -166,7 +230,7 @@ export default function AdminEmailIntegrationPage() {
               }`}
             >
               {item.ok ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
-              {item.label}: {item.ok ? 'Configured' : 'Missing Env Keys'}
+              {item.label}: {item.note}
             </span>
           ))}
         </div>
@@ -277,6 +341,161 @@ export default function AdminEmailIntegrationPage() {
             />
           </div>
         )}
+      </div>
+
+      {/* OAuth App Credentials Card (Encrypted Server-Side Storage) */}
+      <div
+        className="rounded-2xl border p-6 space-y-5"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              OAuth App Credentials (Gmail &amp; Outlook)
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              Save your Google / Microsoft OAuth App Client ID and Client Secret directly here (AES-256-GCM encrypted in MySQL) — or set them as Render environment variables. Secrets are never sent back to the browser.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => saveOAuthMut.mutate()}
+            disabled={saveOAuthMut.isPending || (!googleClientId.trim() && !msClientId.trim())}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+          >
+            {saveOAuthMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            Save OAuth Credentials
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Google Gmail OAuth */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[var(--text-primary)]">Google Gmail OAuth 2.0</span>
+              {settingsData?.oauthApps?.google?.source === 'ENV' ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
+                  Active via Render Env
+                </span>
+              ) : settingsData?.oauthApps?.google?.hasClientSecret ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
+                  Saved Encrypted in DB
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                  Not Configured
+                </span>
+              )}
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Google Client ID</label>
+              <input
+                type="text"
+                value={googleClientId}
+                onChange={(e) => setGoogleClientId(e.target.value)}
+                placeholder="999639519048-....apps.googleusercontent.com"
+                disabled={settingsData?.oauthApps?.google?.source === 'ENV'}
+                className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                Google Client Secret {settingsData?.oauthApps?.google?.hasClientSecret ? '(Saved — leave blank to keep)' : ''}
+              </label>
+              <input
+                type="password"
+                value={googleClientSecret}
+                onChange={(e) => setGoogleClientSecret(e.target.value)}
+                placeholder={settingsData?.oauthApps?.google?.hasClientSecret ? '•••••••• (already saved)' : 'GOCSPX-...'}
+                disabled={settingsData?.oauthApps?.google?.source === 'ENV'}
+                className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                Authorized Redirect URI (must match Google Cloud Console)
+              </label>
+              <input
+                type="text"
+                value={googleRedirectUri}
+                onChange={(e) => setGoogleRedirectUri(e.target.value)}
+                placeholder="https://hrms-backend-rl2c.onrender.com/api/v1/email-integration/gmail/callback"
+                disabled={settingsData?.oauthApps?.google?.source === 'ENV'}
+                className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+              />
+            </div>
+          </div>
+
+          {/* Microsoft Outlook OAuth */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[var(--text-primary)]">Microsoft Outlook / 365 OAuth</span>
+              {settingsData?.oauthApps?.microsoft?.source === 'ENV' ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
+                  Active via Render Env
+                </span>
+              ) : settingsData?.oauthApps?.microsoft?.hasClientSecret ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
+                  Saved Encrypted in DB
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-400">
+                  Optional / Not Configured
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Microsoft Client ID</label>
+                <input
+                  type="text"
+                  value={msClientId}
+                  onChange={(e) => setMsClientId(e.target.value)}
+                  placeholder="Application (client) ID"
+                  disabled={settingsData?.oauthApps?.microsoft?.source === 'ENV'}
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">Tenant ID</label>
+                <input
+                  type="text"
+                  value={msTenantId}
+                  onChange={(e) => setMsTenantId(e.target.value)}
+                  placeholder="common"
+                  disabled={settingsData?.oauthApps?.microsoft?.source === 'ENV'}
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                Microsoft Client Secret {settingsData?.oauthApps?.microsoft?.hasClientSecret ? '(Saved — leave blank to keep)' : ''}
+              </label>
+              <input
+                type="password"
+                value={msClientSecret}
+                onChange={(e) => setMsClientSecret(e.target.value)}
+                placeholder={settingsData?.oauthApps?.microsoft?.hasClientSecret ? '•••••••• (already saved)' : 'Client secret value'}
+                disabled={settingsData?.oauthApps?.microsoft?.source === 'ENV'}
+                className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                Authorized Redirect URI (must match Microsoft Entra)
+              </label>
+              <input
+                type="text"
+                value={msRedirectUri}
+                onChange={(e) => setMsRedirectUri(e.target.value)}
+                placeholder="https://hrms-backend-rl2c.onrender.com/api/v1/email-integration/outlook/callback"
+                disabled={settingsData?.oauthApps?.microsoft?.source === 'ENV'}
+                className="w-full px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)] disabled:opacity-60"
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Connected Employee Mailboxes */}

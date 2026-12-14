@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { normalizeEmail } from '../email-integration.config';
+import { GmailOAuthCredentials, normalizeEmail } from '../email-integration.config';
 import {
   EmailProviderAdapter,
   EmailProviderError,
@@ -68,30 +68,30 @@ function buildMimeRawMessage(req: ProviderSendRequest): string {
 export class GmailProviderAdapter implements EmailProviderAdapter {
   readonly provider = 'GMAIL' as const;
 
-  private getConfig() {
-    const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
-    const redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim() || '';
+  private getConfig(override?: Partial<GmailOAuthCredentials>) {
+    const clientId = (override?.clientId ?? process.env.GOOGLE_CLIENT_ID)?.trim() || '';
+    const clientSecret = (override?.clientSecret ?? process.env.GOOGLE_CLIENT_SECRET)?.trim() || '';
+    const redirectUri = (override?.redirectUri ?? process.env.GOOGLE_REDIRECT_URI)?.trim() || '';
     return { clientId, clientSecret, redirectUri };
   }
 
-  isConfigured(): boolean {
-    const { clientId, clientSecret, redirectUri } = this.getConfig();
+  isConfigured(override?: Partial<GmailOAuthCredentials>): boolean {
+    const { clientId, clientSecret, redirectUri } = this.getConfig(override);
     return Boolean(clientId && clientSecret && redirectUri);
   }
 
-  private assertConfigured() {
-    const cfg = this.getConfig();
+  private assertConfigured(override?: Partial<GmailOAuthCredentials>) {
+    const cfg = this.getConfig(override);
     if (!cfg.clientId || !cfg.clientSecret || !cfg.redirectUri) {
       throw new BadRequestException(
-        'Gmail OAuth is not configured on the server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REDIRECT_URI).',
+        'Gmail OAuth is not configured on the server (set Client ID / Client Secret in Admin -> Email Integration or backend env vars).',
       );
     }
     return cfg;
   }
 
   async getAuthorizationUrl(params: ProviderAuthUrlParams): Promise<string> {
-    const { clientId, redirectUri } = this.assertConfigured();
+    const { clientId, redirectUri } = this.assertConfigured(params.credentials as GmailOAuthCredentials | undefined);
     const qs = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -111,8 +111,9 @@ export class GmailProviderAdapter implements EmailProviderAdapter {
   async exchangeAuthorizationCode(params: {
     code: string;
     codeVerifier: string;
+    credentials?: GmailOAuthCredentials;
   }): Promise<ProviderTokenBundle> {
-    const { clientId, clientSecret, redirectUri } = this.assertConfigured();
+    const { clientId, clientSecret, redirectUri } = this.assertConfigured(params.credentials);
     const body = new URLSearchParams({
       code: params.code,
       client_id: clientId,
@@ -177,11 +178,17 @@ export class GmailProviderAdapter implements EmailProviderAdapter {
 
   async refreshAccessToken(params: {
     encryptedCacheOrRefreshToken: string;
+    credentials?: GmailOAuthCredentials;
   }): Promise<ProviderTokenBundle> {
-    const { clientId, clientSecret } = this.assertConfigured();
+    const cfg = this.getConfig(params.credentials);
+    if (!cfg.clientId || !cfg.clientSecret) {
+      throw new BadRequestException(
+        'Gmail OAuth client credentials are not configured on the server.',
+      );
+    }
     const body = new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
       refresh_token: params.encryptedCacheOrRefreshToken,
       grant_type: 'refresh_token',
     });

@@ -93,3 +93,48 @@ export class AdminDisconnectDto {
   @MaxLength(300)
   reason?: string;
 }
+
+export class UpdateOAuthAppCredentialsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(250)
+  googleClientId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  googleClientSecret?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  googleRedirectUri?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  clearGoogle?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(250)
+  microsoftClientId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  microsoftClientSecret?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  microsoftTenantId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  microsoftRedirectUri?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  clearMicrosoft?: boolean;
+}

@@ -1,17 +1,23 @@
-import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { Permissions } from '../../../common/decorators/permissions.decorator';
 import { CurrentUser, AuthUser } from '../../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
+  deriveBackendCallbackUri,
   FIXED_PRIMARY_TO_EMAIL,
   inspectEmailIntegrationEnv,
   normalizeAndValidateCcList,
 } from '../email-integration.config';
 import { EmailConnectionService } from '../services/email-connection.service';
 import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
-import { AdminDisconnectDto, UpdateCompanyEmailSettingsDto } from '../dto/email-integration.dto';
+import {
+  AdminDisconnectDto,
+  UpdateCompanyEmailSettingsDto,
+  UpdateOAuthAppCredentialsDto,
+} from '../dto/email-integration.dto';
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('admin/email-integration')
@@ -24,20 +30,41 @@ export class AdminEmailIntegrationController {
 
   @Get('settings')
   @Permissions({ module: 'settings', action: 'view' })
-  async getSettings(@CurrentUser() user: AuthUser) {
-    const bundle = await this.connections.ensureCompanySettings(user.companyId);
+  async getSettings(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    const xfProto = req.headers['x-forwarded-proto'];
+    const proto = typeof xfProto === 'string' && xfProto.trim() ? xfProto.split(',')[0].trim() : req.protocol;
+    const host = (req.get('host') || '').trim();
+    const fallbackGoogle = deriveBackendCallbackUri('GMAIL', proto, host);
+    const fallbackMs = deriveBackendCallbackUri('MICROSOFT', proto, host);
+
+    const [bundle, oauthApps] = await Promise.all([
+      this.connections.ensureCompanySettings(user.companyId),
+      this.connections.getMaskedCompanyOAuthApps(user.companyId, fallbackGoogle, fallbackMs),
+    ]);
     const env = inspectEmailIntegrationEnv();
     return {
       fixedTo: FIXED_PRIMARY_TO_EMAIL,
       settings: bundle.settings,
       defaultCcRecipients: bundle.defaultCc,
+      oauthApps,
       providerReadiness: {
         resendConfigured: env.resendConfigured,
-        gmailConfigured: env.gmailConfigured,
-        microsoftConfigured: env.microsoftConfigured,
+        gmailConfigured: oauthApps.google.configured,
+        gmailSource: oauthApps.google.source,
+        microsoftConfigured: oauthApps.microsoft.configured,
+        microsoftSource: oauthApps.microsoft.source,
         missingEnvKeys: env.missing,
       },
     };
+  }
+
+  @Put('oauth-apps')
+  @Permissions({ module: 'settings', action: 'edit' })
+  async updateOAuthApps(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateOAuthAppCredentialsDto,
+  ) {
+    return this.connections.saveCompanyOAuthApps(user.companyId, user.userId, dto);
   }
 
   @Put('settings')
