@@ -22,13 +22,25 @@ function getActiveCompanyId(): string | null {
   return localStorage.getItem('activeCompanyId');
 }
 
-function getUserIdFromToken(token: string): string | null {
+function decodeJwtPayload(token: string): Record<string, any> | null {
   try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    return payload?.sub ?? null;
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(base64));
   } catch {
     return null;
   }
+}
+
+function getUserIdFromToken(token: string): string | null {
+  return decodeJwtPayload(token)?.sub ?? null;
+}
+
+function isTokenExpiringSoon(token: string, leewaySeconds = 60): boolean {
+  const payload = decodeJwtPayload(token);
+  if (typeof payload?.exp !== 'number') return false;
+  return payload.exp * 1000 <= Date.now() + leewaySeconds * 1000;
 }
 
 let refreshPromise: Promise<{ token: string | null; sessionDead: boolean }> | null = null;
@@ -102,7 +114,11 @@ export function handleSecurityRejection(body: any): boolean {
 async function refreshAccessToken(): Promise<{ token: string | null; sessionDead: boolean }> {
   const refreshToken = localStorage.getItem('refreshToken');
   const accessToken = getToken();
-  const userId = accessToken ? getUserIdFromToken(accessToken) : null;
+  const userId =
+    (accessToken ? getUserIdFromToken(accessToken) : null) ||
+    (refreshToken ? getUserIdFromToken(refreshToken) : null) ||
+    useAuthStore.getState().user?.id ||
+    null;
   if (!refreshToken || !userId) return { token: null, sessionDead: true };
 
   if (!refreshPromise) {
@@ -160,13 +176,26 @@ function clearAuthAndRedirect(): void {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}, _retried = false): Promise<T> {
-  const token = getToken();
+  let activeToken = getToken();
   const publicRoute = isPublicPath(path);
-  if (!token && !publicRoute) {
-    clearAuthAndRedirect();
-    const err = new Error('Session expired. Please login again.') as Error & { status?: number };
-    err.status = 401;
-    throw err;
+  if (!publicRoute) {
+    if (!activeToken && !localStorage.getItem('refreshToken')) {
+      clearAuthAndRedirect();
+      const err = new Error('Session expired. Please login again.') as Error & { status?: number };
+      err.status = 401;
+      throw err;
+    }
+    if ((!activeToken || isTokenExpiringSoon(activeToken)) && !_retried) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed.token) {
+        activeToken = refreshed.token;
+      } else if (refreshed.sessionDead) {
+        clearAuthAndRedirect();
+        const err = new Error('Session expired. Please login again.') as Error & { status?: number };
+        err.status = 401;
+        throw err;
+      }
+    }
   }
 
   let res: Response;
@@ -176,7 +205,7 @@ export async function api<T>(path: string, options: RequestInit = {}, _retried =
       headers: {
         'Content-Type': 'application/json',
         ...deviceHeaders(),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
         ...(getActiveCompanyId() ? { 'X-Company-Id': getActiveCompanyId()! } : {}),
         ...options.headers,
       },
@@ -187,6 +216,10 @@ export async function api<T>(path: string, options: RequestInit = {}, _retried =
 
   if (res.status === 401 && !publicRoute) {
     if (!_retried) {
+      const latestToken = getToken();
+      if (latestToken && latestToken !== activeToken) {
+        return api<T>(path, options, true);
+      }
       const refreshed = await refreshAccessToken();
       if (refreshed.token) return api<T>(path, options, true);
       if (refreshed.sessionDead) {

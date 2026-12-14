@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import * as dns from 'dns';
+import * as net from 'net';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 
@@ -51,13 +53,25 @@ export class MailService {
     return this.transporter !== null;
   }
 
-  private buildTransporter(config: SmtpConnectionConfig): Transporter {
+  private async resolveIpv4Host(host: string): Promise<string> {
+    if (!host || net.isIP(host)) return host;
+    try {
+      const res = await dns.promises.lookup(host, { family: 4 });
+      return res?.address || host;
+    } catch {
+      return host;
+    }
+  }
+
+  private async buildTransporter(config: SmtpConnectionConfig): Promise<Transporter> {
     const port = Number(config.port || 465);
     const secure = config.secure !== undefined ? config.secure : port === 465;
+    const connectHost = await this.resolveIpv4Host(config.host);
     return nodemailer.createTransport({
-      host: config.host,
+      host: connectHost,
       port,
       secure,
+      ...(connectHost !== config.host ? { tls: { servername: config.host } } : {}),
       auth: config.user ? { user: config.user, pass: config.pass } : undefined,
       connectionTimeout: 10000,
       greetingTimeout: 10000,
@@ -66,7 +80,7 @@ export class MailService {
   }
 
   async verifyConfig(config: SmtpConnectionConfig): Promise<void> {
-    const transporter = this.buildTransporter(config);
+    const transporter = await this.buildTransporter(config);
     try {
       await transporter.verify();
     } finally {
@@ -92,7 +106,7 @@ export class MailService {
   }
 
   async sendWithConfig(config: SmtpConnectionConfig, options: MailOptions): Promise<void> {
-    const transporter = this.buildTransporter(config);
+    const transporter = await this.buildTransporter(config);
     try {
       const from = options.from || config.user;
       await transporter.sendMail({

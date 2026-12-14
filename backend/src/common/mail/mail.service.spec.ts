@@ -1,4 +1,5 @@
 import { MailService } from './mail.service';
+import * as dns from 'dns';
 import * as nodemailer from 'nodemailer';
 
 jest.mock('nodemailer', () => {
@@ -98,5 +99,31 @@ describe('MailService', () => {
         cc: ['chidambaram.ms@gmail.com', 'mickyrocky@gmail.com'],
       }),
     );
+  });
+
+  it('prefers IPv4 host address with TLS SNI servername when IPv4 DNS resolves', async () => {
+    const lookupSpy = jest
+      .spyOn(dns.promises, 'lookup')
+      .mockResolvedValue({ address: '142.250.4.108', family: 4 } as any);
+    const verify = jest.fn(async () => true);
+    const close = jest.fn();
+    (nodemailer.createTransport as jest.Mock).mockReturnValue({ verify, close });
+
+    const service = new MailService();
+    await service.verifyConfig({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      user: 'emp@gmail.com',
+      pass: 'app-pass',
+    });
+
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: '142.250.4.108',
+        tls: { servername: 'smtp.gmail.com' },
+      }),
+    );
+    lookupSpy.mockRestore();
   });
 });
