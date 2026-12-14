@@ -230,6 +230,7 @@ const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
           { to: '/projects', label: 'Task Management' },
           { to: '/settings/roles', label: 'Role Permissions' },
           { to: '/settings/role-assign', label: 'User Assignment' },
+          { to: '/admin/email-integration', label: 'Email Integration' },
           { to: '/security', label: 'Security Management' },
         ],
       },
@@ -257,6 +258,7 @@ const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
               { to: '/payroll/calendar', label: 'Salary Calendar' },
               { to: '/payroll/masters', label: 'Payroll Masters' },
               { to: '/organization/masters', label: 'HR Masters' },
+              { to: '/admin/email-integration', label: 'Email Integration' },
             ],
           },
           {
@@ -430,6 +432,14 @@ const EMPLOYEE_NAV_GROUPS: { group: string; items: NavItem[] }[] = [
           { to: '/performance/kra', label: 'KRAs' },
           { to: '/performance/evaluation', label: 'Evaluation/Self Appraisal' },
           { to: '/performance/scorecard', label: 'View Scorecard' },
+        ],
+      },
+      {
+        to: '/settings/email-integration',
+        label: 'Settings',
+        icon: Settings,
+        children: [
+          { to: '/settings/email-integration', label: 'Email Integration' },
         ],
       },
       {

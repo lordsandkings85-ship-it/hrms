@@ -38,6 +38,7 @@ import { EmployeeServicesModule } from './modules/employee/employee-services/emp
 import { TimeModule } from './modules/time/time.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { SecurityModule } from './modules/security/security.module';
+import { EmailIntegrationModule } from './modules/email-integration/email-integration.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -83,6 +84,7 @@ import { HealthController } from './health.controller';
     TimeModule,
     NotificationsModule,
     SecurityModule,
+    EmailIntegrationModule,
   ],
   providers: [
     {

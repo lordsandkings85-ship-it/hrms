@@ -25,6 +25,7 @@ const SENSITIVE_MUTATION_PREFIXES = [
   '/reports', '/organization', '/org-masters', '/attendance-policy',
   '/compliance-setup', '/tax-setup', '/integrations', '/billing',
   '/super-admin', '/settings', '/leave/balances', '/leave/monthly-', '/security',
+  '/admin/email-integration',
 ];
 
 @Injectable()

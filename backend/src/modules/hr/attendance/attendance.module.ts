@@ -6,9 +6,10 @@ import { DailyWorkReportsService } from './daily-work-reports.service';
 import { EmployeeMailService } from './employee-mail.service';
 import { DailyWorkReportMailerService } from './daily-work-report-mailer.service';
 import { MailModule } from '../../../common/mail/mail.module';
+import { EmailIntegrationModule } from '../../email-integration/email-integration.module';
 
 @Module({
-  imports: [MailModule],
+  imports: [MailModule, EmailIntegrationModule],
   controllers: [AttendanceController],
   providers: [
     AttendanceService,

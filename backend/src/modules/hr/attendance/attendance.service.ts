@@ -6,6 +6,7 @@ import { computeLatePenalty, MAX_LATES_FALLBACK } from './late-allowance.util';
 import { parseSaturdayOffRule, resolveSaturdayWeeklyOff, saturdayOffLabel } from './weekly-off.util';
 import { computeShiftExtraMinutes, getApprovedPermissionMinutesForLog } from './extra-hours.util';
 import { DailyWorkReportMailerService, parseEmailList, validateEmailList } from './daily-work-report-mailer.service';
+import { EmailDeliveryQueueService } from '../../email-integration/services/email-delivery-queue.service';
 
 /** Haversine formula — returns distance in metres between two GPS points */
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -137,6 +138,7 @@ export class AttendanceService {
     private prisma: PrismaService,
     private notifications: NotificationsService,
     @Optional() private readonly dailyReportMailer?: DailyWorkReportMailerService,
+    @Optional() private readonly emailDeliveryQueue?: EmailDeliveryQueueService,
   ) {}
 
   /** Resolve the current shift assignment (respecting effectiveFrom/effectiveTo) for an employee on a given date */
@@ -404,7 +406,7 @@ export class AttendanceService {
     companyId: string,
     logId: string,
     userId: string,
-    opts?: { reportContent?: string; cc?: string | string[]; lat?: number; lng?: number },
+    opts?: { reportContent?: string; pendingWork?: string; cc?: string | string[]; lat?: number; lng?: number },
   ) {
     const groupWide = await isGroupWideUser(this.prisma, userId);
     const log = await this.prisma.attendanceLog.findUnique({
@@ -535,9 +537,17 @@ export class AttendanceService {
 
     const txResults = await this.prisma.$transaction(tx);
 
-    // Best-effort non-blocking email delivery of the Daily Work Report on checkout.
-    // Checkout always succeeds even if personal mail is not connected or SMTP fails.
-    if (this.dailyReportMailer) {
+    // Post-commit immutable report snapshot + idempotent email queue enqueue.
+    // Checkout NEVER blocks on or fails because of external email provider delivery.
+    if (this.emailDeliveryQueue) {
+      void this.emailDeliveryQueue
+        .enqueueCheckoutReport({
+          attendanceLogId: logId,
+          remarksOverride: reportContent,
+          pendingWorkOverride: opts?.pendingWork,
+        })
+        .catch(() => undefined);
+    } else if (this.dailyReportMailer) {
       let reportId: string | undefined = reportContent
         ? (txResults[1]?.id as string | undefined)
         : log.dailyWorkReport?.id;
@@ -672,7 +682,13 @@ export class AttendanceService {
       // Ignore notification failures.
     }
 
-    if (this.dailyReportMailer) {
+    if (this.emailDeliveryQueue) {
+      void this.emailDeliveryQueue
+        .enqueueCheckoutReport({
+          attendanceLogId: logId,
+        })
+        .catch(() => undefined);
+    } else if (this.dailyReportMailer) {
       const existingReport = await this.prisma.dailyWorkReport.findUnique({
         where: { employeeId_date: { employeeId: log.employeeId, date: log.date } },
         select: { id: true },

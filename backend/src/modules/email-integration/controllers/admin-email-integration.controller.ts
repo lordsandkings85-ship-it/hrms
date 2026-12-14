@@ -1,0 +1,186 @@
+import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { Permissions } from '../../../common/decorators/permissions.decorator';
+import { CurrentUser, AuthUser } from '../../../common/decorators/current-user.decorator';
+import { PrismaService } from '../../../prisma/prisma.service';
+import {
+  FIXED_PRIMARY_TO_EMAIL,
+  inspectEmailIntegrationEnv,
+  normalizeAndValidateCcList,
+} from '../email-integration.config';
+import { EmailConnectionService } from '../services/email-connection.service';
+import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
+import { AdminDisconnectDto, UpdateCompanyEmailSettingsDto } from '../dto/email-integration.dto';
+
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('admin/email-integration')
+export class AdminEmailIntegrationController {
+  constructor(
+    private prisma: PrismaService,
+    private connections: EmailConnectionService,
+    private queue: EmailDeliveryQueueService,
+  ) {}
+
+  @Get('settings')
+  @Permissions({ module: 'settings', action: 'view' })
+  async getSettings(@CurrentUser() user: AuthUser) {
+    const bundle = await this.connections.ensureCompanySettings(user.companyId);
+    const env = inspectEmailIntegrationEnv();
+    return {
+      fixedTo: FIXED_PRIMARY_TO_EMAIL,
+      settings: bundle.settings,
+      defaultCcRecipients: bundle.defaultCc,
+      providerReadiness: {
+        resendConfigured: env.resendConfigured,
+        gmailConfigured: env.gmailConfigured,
+        microsoftConfigured: env.microsoftConfigured,
+        missingEnvKeys: env.missing,
+      },
+    };
+  }
+
+  @Put('settings')
+  @Permissions({ module: 'settings', action: 'edit' })
+  async updateSettings(@CurrentUser() user: AuthUser, @Body() dto: UpdateCompanyEmailSettingsDto) {
+    const bundle = await this.connections.ensureCompanySettings(user.companyId);
+    const nextDomains =
+      dto.permittedCcDomains !== undefined ? dto.permittedCcDomains : bundle.settings.permittedCcDomains;
+
+    let nextDefaultCc: string[] | undefined;
+    if (dto.defaultCcRecipients !== undefined) {
+      nextDefaultCc = normalizeAndValidateCcList(
+        dto.defaultCcRecipients,
+        FIXED_PRIMARY_TO_EMAIL,
+        nextDomains,
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.companyEmailIntegrationSettings.upsert({
+        where: { companyId: user.companyId },
+        create: {
+          companyId: user.companyId,
+          autoSendEnabled: dto.autoSendEnabled ?? true,
+          employeeCanEditCc: dto.employeeCanEditCc ?? true,
+          requireConnectedMailbox: dto.requireConnectedMailbox ?? false,
+          gmailEnabled: dto.gmailEnabled ?? true,
+          microsoftEnabled: dto.microsoftEnabled ?? true,
+          permittedCcDomains: dto.permittedCcDomains?.trim() || null,
+          reportTemplateHeader: dto.reportTemplateHeader?.trim() || null,
+          reportTemplateFooter: dto.reportTemplateFooter?.trim() || null,
+          testMode: dto.testMode ?? false,
+          testRecipientOverride: dto.testRecipientOverride?.trim() || null,
+        },
+        update: {
+          ...(dto.autoSendEnabled !== undefined ? { autoSendEnabled: dto.autoSendEnabled } : {}),
+          ...(dto.employeeCanEditCc !== undefined ? { employeeCanEditCc: dto.employeeCanEditCc } : {}),
+          ...(dto.requireConnectedMailbox !== undefined
+            ? { requireConnectedMailbox: dto.requireConnectedMailbox }
+            : {}),
+          ...(dto.gmailEnabled !== undefined ? { gmailEnabled: dto.gmailEnabled } : {}),
+          ...(dto.microsoftEnabled !== undefined ? { microsoftEnabled: dto.microsoftEnabled } : {}),
+          ...(dto.permittedCcDomains !== undefined
+            ? { permittedCcDomains: dto.permittedCcDomains.trim() || null }
+            : {}),
+          ...(dto.reportTemplateHeader !== undefined
+            ? { reportTemplateHeader: dto.reportTemplateHeader.trim() || null }
+            : {}),
+          ...(dto.reportTemplateFooter !== undefined
+            ? { reportTemplateFooter: dto.reportTemplateFooter.trim() || null }
+            : {}),
+          ...(dto.testMode !== undefined ? { testMode: dto.testMode } : {}),
+          ...(dto.testRecipientOverride !== undefined
+            ? { testRecipientOverride: dto.testRecipientOverride.trim() || null }
+            : {}),
+        },
+      });
+
+      if (nextDefaultCc !== undefined) {
+        await tx.reportCcRecipient.deleteMany({
+          where: { companyId: user.companyId, scope: 'COMPANY_DEFAULT' },
+        });
+        for (const email of nextDefaultCc) {
+          await tx.reportCcRecipient.create({
+            data: {
+              scope: 'COMPANY_DEFAULT',
+              companyId: user.companyId,
+              employeeId: null,
+              email,
+              createdBy: user.userId,
+            },
+          });
+        }
+      }
+
+      await tx.emailAuditLog.create({
+        data: {
+          actorId: user.userId,
+          companyId: user.companyId,
+          action: 'ADMIN_EMAIL_SETTINGS_UPDATED',
+          metadata: {
+            autoSendEnabled: dto.autoSendEnabled,
+            employeeCanEditCc: dto.employeeCanEditCc,
+            defaultCcRecipients: nextDefaultCc,
+          },
+        },
+      });
+    });
+
+    return this.getSettings(user);
+  }
+
+  @Get('connections')
+  @Permissions({ module: 'settings', action: 'view' })
+  listConnections(
+    @CurrentUser() user: AuthUser,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.queue.listConnectionsForAdmin(user.companyId, user.userId, {
+      status,
+      page: Number(page) || 1,
+      pageSize: Number(pageSize) || 25,
+    });
+  }
+
+  @Post('connections/:employeeId/disconnect')
+  @Permissions({ module: 'settings', action: 'edit' })
+  disconnectEmployee(
+    @CurrentUser() user: AuthUser,
+    @Param('employeeId') employeeId: string,
+    @Body() dto: AdminDisconnectDto,
+  ) {
+    return this.connections.disconnectEmployeeMailbox({
+      employeeId,
+      companyId: user.companyId,
+      actorId: user.userId,
+      isAdminAction: true,
+      reason: dto.reason || 'Disconnected by administrator',
+    });
+  }
+
+  @Get('delivery-logs')
+  @Permissions({ module: 'settings', action: 'view' })
+  listDeliveryLogs(
+    @CurrentUser() user: AuthUser,
+    @Query('status') status?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.queue.listDeliveryLogsForAdmin(user.companyId, user.userId, {
+      status,
+      employeeId,
+      page: Number(page) || 1,
+      pageSize: Number(pageSize) || 25,
+    });
+  }
+
+  @Post('delivery-logs/:id/retry')
+  @Permissions({ module: 'settings', action: 'edit' })
+  retryDeliveryLog(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.queue.retryDeliveryLogForAdmin(user.companyId, user.userId, id);
+  }
+}

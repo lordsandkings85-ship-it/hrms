@@ -5,7 +5,7 @@ import {
   Fingerprint, Play, Square, RefreshCw, Send, MapPin, Navigation, AlertTriangle,
   FileText, Clock, Mail
 } from 'lucide-react';
-import { attendanceApi, attendanceApiExt } from '../../../api/client';
+import { attendanceApi, attendanceApiExt, emailIntegrationApi } from '../../../api/client';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useToast } from '../../../components/ui/ToastProvider';
@@ -60,8 +60,6 @@ export default function MyAttendancePage() {
   // Checkout / daily work report
   const [showCheckout, setShowCheckout] = useState(false);
   const [reportContent, setReportContent] = useState('');
-  const [ccEmails, setCcEmails] = useState('chidambaram.ms@gmail.com, mickyrocky@gmail.com');
-  const [ccTouched, setCcTouched] = useState(false);
   const [noWorkReason, setNoWorkReason] = useState('');
   const [nowTick, setNowTick] = useState(() => getServerNow());
 
@@ -207,33 +205,32 @@ export default function MyAttendancePage() {
     queryClient.invalidateQueries({ queryKey: ['my-daily-work-reports', myEmpId] });
   };
 
-  const { data: mailConfig } = useQuery({
-    queryKey: ['my-mail-config'],
-    queryFn: () => attendanceApiExt.getMyMailConfig(),
+  const { data: emailStatus } = useQuery({
+    queryKey: ['email-integration-status', myEmpId],
+    queryFn: () => emailIntegrationApi.getStatus(),
     enabled: Boolean(myEmpId),
+    retry: false,
   });
 
-  useEffect(() => {
-    if (!mailConfig || ccTouched) return;
-    if (Array.isArray(mailConfig.effectiveCc)) {
-      setCcEmails(mailConfig.effectiveCc.join(', '));
-    }
-  }, [mailConfig, ccTouched]);
+  const isOAuthConnected = emailStatus?.status === 'CONNECTED' && Boolean(emailStatus?.connectedEmail);
 
   const checkOutMutation = useMutation({
-    mutationFn: ({ logId, report, cc }: { logId: string; report?: string; cc?: string }) =>
+    mutationFn: ({ logId, report }: { logId: string; report?: string }) =>
       attendanceApi.checkOut(
         logId,
-        report?.trim()
-          ? { reportContent: report.trim(), ...(cc !== undefined ? { cc } : {}) }
-          : undefined,
+        report?.trim() ? { reportContent: report.trim() } : undefined,
       ),
     onSuccess: (_data, vars) => {
       invalidateAttendance();
       setShowCheckout(false);
       setReportContent('');
-      setCcTouched(false);
-      toastSuccess(vars.report?.trim() ? 'Checked out — daily work report saved' : 'Successfully Checked Out');
+      toastSuccess(
+        vars.report?.trim()
+          ? isOAuthConnected
+            ? 'Checked out — daily work report saved & queued for email delivery'
+            : 'Checked out — daily work report saved'
+          : 'Successfully Checked Out',
+      );
     },
     onError: (err: any) => toastError(err.message || 'Failed to check out'),
   });
@@ -473,49 +470,32 @@ export default function MyAttendancePage() {
                     placeholder="e.g. Completed onboarding docs for 3 candidates; reviewed payroll variance report; client follow-ups…"
                     className="w-full bg-[var(--surface-alt)] text-sm text-[var(--text-primary)] px-3 py-2 rounded-lg border border-[var(--border)] focus:outline-none resize-none"
                   />
-                  <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-[11px] space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                        <Mail size={13} className={mailConfig?.isConnected ? 'text-emerald-500' : 'text-amber-500'} />
-                        {mailConfig?.isConnected ? (
-                          <span>
-                            Will auto-email from <strong className="text-[var(--text-primary)]">{mailConfig.email}</strong> to{' '}
-                            <strong className="text-[var(--text-primary)]">{mailConfig?.defaults?.to || 'hello@lordsandkingsagro.com'}</strong>
-                          </span>
-                        ) : (
-                          <span>
-                            Personal mail not connected — report saves to HRMS without auto-emailing.
-                          </span>
-                        )}
-                      </div>
-                      {!mailConfig?.isConnected && (
-                        <button
-                          type="button"
-                          onClick={() => navigate('/my-profile')}
-                          className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
-                        >
-                          Connect Mail →
-                        </button>
+                  <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[var(--text-muted)]">
+                      <Mail size={13} className={isOAuthConnected ? 'text-emerald-500' : 'text-amber-500'} />
+                      {isOAuthConnected ? (
+                        <span>
+                          Auto-emails from <strong className="text-[var(--text-primary)]">{emailStatus.connectedEmail}</strong> to{' '}
+                          <strong className="text-[var(--text-primary)]">{emailStatus.fixedTo || 'hello@lordsandkingsagro.com'}</strong>
+                          {Array.isArray(emailStatus?.cc?.effectiveCc) && emailStatus.cc.effectiveCc.length > 0
+                            ? ` (CC: ${emailStatus.cc.effectiveCc.join(', ')})`
+                            : ''}
+                        </span>
+                      ) : (
+                        <span>
+                          {emailStatus?.status === 'REAUTH_REQUIRED'
+                            ? 'Mailbox reauthorization required — report saves in HRMS without emailing.'
+                            : 'Personal Gmail/Outlook not connected — report saves in HRMS without auto-emailing.'}
+                        </span>
                       )}
                     </div>
-
-                    {mailConfig?.isConnected && (
-                      <div>
-                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                          CC Recipients (editable, comma-separated)
-                        </label>
-                        <input
-                          type="text"
-                          value={ccEmails}
-                          onChange={(e) => {
-                            setCcTouched(true);
-                            setCcEmails(e.target.value);
-                          }}
-                          placeholder="chidambaram.ms@gmail.com, mickyrocky@gmail.com"
-                          className="w-full bg-[var(--surface)] text-xs text-[var(--text-primary)] px-2.5 py-1.5 rounded-lg border border-[var(--border)] focus:outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate('/settings/email-integration')}
+                      className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {isOAuthConnected ? 'Manage Email →' : 'Connect Email →'}
+                    </button>
                   </div>
                 </div>
                 <button
@@ -524,7 +504,6 @@ export default function MyAttendancePage() {
                     checkOutMutation.mutate({
                       logId: activeLog.id,
                       report: reportContent,
-                      cc: mailConfig?.isConnected ? ccEmails : undefined,
                     })
                   }
                   disabled={checkOutMutation.isPending || reportContent.trim().length < 3}

@@ -1520,5 +1520,81 @@ export const securityReportApi = {
     }),
 };
 
+export const emailIntegrationApi = {
+  getStatus: () => api<any>('/email-integration/status'),
+  requestOtp: (data: { email: string; provider?: 'GMAIL' | 'MICROSOFT' }) =>
+    api<{ sent: boolean; email: string; expiresAt: string; cooldownSeconds: number }>(
+      '/email-integration/otp/request',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+  verifyOtp: (data: { email: string; otp: string }) =>
+    api<{ verified: boolean; email: string; verifiedAt: string }>(
+      '/email-integration/otp/verify',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+  connectGmail: () =>
+    api<{ authorizationUrl: string; expiresAt: string }>('/email-integration/gmail/connect', {
+      method: 'POST',
+    }),
+  connectOutlook: () =>
+    api<{ authorizationUrl: string; expiresAt: string }>('/email-integration/outlook/connect', {
+      method: 'POST',
+    }),
+  reconnect: (provider?: 'GMAIL' | 'MICROSOFT') =>
+    api<{ authorizationUrl: string; expiresAt: string }>('/email-integration/reconnect', {
+      method: 'POST',
+      body: JSON.stringify(provider ? { provider } : {}),
+    }),
+  disconnect: () => api<any>('/email-integration/disconnect', { method: 'POST' }),
+  sendTest: () => api<any>('/email-integration/test', { method: 'POST' }),
+  getCc: () => api<any>('/email-integration/cc'),
+  updateCc: (data: { ccRecipients?: string[]; useCompanyDefaults?: boolean }) =>
+    api<any>('/email-integration/cc', { method: 'PUT', body: JSON.stringify(data) }),
+};
+
+export const dailyReportsApi = {
+  listMine: (page = 1, pageSize = 20) =>
+    api<{ items: any[]; total: number; page: number; pageSize: number }>(
+      `/daily-reports?page=${page}&pageSize=${pageSize}`,
+    ),
+  getDetail: (id: string) => api<any>(`/daily-reports/${id}`),
+  getEmailStatus: (id: string) => api<any>(`/daily-reports/${id}/email-status`),
+  retryEmail: (id: string) => api<any>(`/daily-reports/${id}/retry`, { method: 'POST' }),
+};
+
+export const adminEmailIntegrationApi = {
+  getSettings: () => api<any>('/admin/email-integration/settings'),
+  updateSettings: (data: Record<string, unknown>) =>
+    api<any>('/admin/email-integration/settings', { method: 'PUT', body: JSON.stringify(data) }),
+  listConnections: (params: { status?: string; page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    return api<{ items: any[]; total: number; page: number; pageSize: number }>(
+      `/admin/email-integration/connections?${qs.toString()}`,
+    );
+  },
+  disconnectEmployee: (employeeId: string, reason?: string) =>
+    api<any>(`/admin/email-integration/connections/${employeeId}/disconnect`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
+  listDeliveryLogs: (
+    params: { status?: string; employeeId?: string; page?: number; pageSize?: number } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.employeeId) qs.set('employeeId', params.employeeId);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    return api<{ items: any[]; total: number; page: number; pageSize: number }>(
+      `/admin/email-integration/delivery-logs?${qs.toString()}`,
+    );
+  },
+  retryDeliveryLog: (id: string) =>
+    api<any>(`/admin/email-integration/delivery-logs/${id}/retry`, { method: 'POST' }),
+};
+
 
 

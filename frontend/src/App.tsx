@@ -65,6 +65,8 @@ const ShiftAssignPage       = lazyWithRetry(() => import('./pages/admin/employee
 const OrganizationPage    = lazyWithRetry(() => import('./pages/admin/company/OrganizationPage'));
 const ReportsPage         = lazyWithRetry(() => import('./pages/admin/reports/ReportsPage'));
 const SettingsPage        = lazyWithRetry(() => import('./pages/admin/settings/SettingsPage'));
+const EmailIntegrationPage = lazyWithRetry(() => import('./pages/employee/settings/EmailIntegrationPage'));
+const AdminEmailIntegrationPage = lazyWithRetry(() => import('./pages/admin/settings/AdminEmailIntegrationPage'));
 const BillingPage         = lazyWithRetry(() => import('./pages/admin/billing/BillingPage'));
 const IntegrationsPage    = lazyWithRetry(() => import('./pages/admin/integrations/IntegrationsPage'));
 const SuperAdminPage      = lazyWithRetry(() => import('./pages/admin/settings/SuperAdminPage'));
@@ -143,7 +145,7 @@ function isAdminOnlyPath(pathname: string): boolean {
   const starts = (prefix: string) => p === prefix || p.startsWith(prefix + '/');
 
   // Employee self-service overrides
-  if (starts('/employees/me') || starts('/employees/directory')) return false;
+  if (starts('/employees/me') || starts('/employees/directory') || starts('/settings/email-integration')) return false;
 
   // Any other /employees route is Admin/HR only
   if (p === '/employees' || starts('/employees/')) return true;
@@ -152,6 +154,7 @@ function isAdminOnlyPath(pathname: string): boolean {
 
   return [
     '/organization', '/settings', '/billing', '/integrations', '/super-admin', '/security',
+    '/admin/email-integration',
     '/compliance', '/reports', '/approvals',
     '/tax-calculator/master', '/tax-calculator/declarations', '/tax-calculator/pending',
     '/tax-calculator/slabs', '/tax-calculator/sec-category', '/tax-calculator/income-slab-cat',
@@ -337,8 +340,10 @@ export default function App() {
           { path: 'organization/:sub',       El: OrganizationPage },
 
           // ── Settings & System ─────────────────────────────────────────
-          { path: 'settings',                El: SettingsPage },
-          { path: 'settings/employee-id',    El: SettingsSetupPage },
+          { path: 'settings',                   El: SettingsPage },
+          { path: 'settings/email-integration', El: EmailIntegrationPage },
+          { path: 'admin/email-integration',    El: AdminEmailIntegrationPage },
+          { path: 'settings/employee-id',       El: SettingsSetupPage },
           { path: 'settings/credentials',    El: SettingsSetupPage },
           { path: 'settings/:sub',           El: SettingsPage },
           { path: 'billing',                 El: BillingPage },

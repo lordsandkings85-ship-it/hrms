@@ -112,6 +112,7 @@ model AttendanceLog {
   attendanceAudits     AttendanceAudit[]
   compOffBalances      CompOffBalance[]
   dailyWorkReport      DailyWorkReport?
+  dailyCheckoutReports DailyCheckoutReport[]
 
   @@unique([employeeId, date])
   @@index([shiftId])
@@ -181,6 +182,189 @@ model EmployeeMailConfig {
   employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
+}
+
+model EmployeeEmailConnection {
+  id                     String    @id @default(uuid())
+  employeeId             String    @unique
+  companyId              String
+  provider               String    @default("GMAIL") // GMAIL | MICROSOFT
+  normalizedEmail        String?
+  pendingEmail           String?
+  pendingOtpVerifiedAt   DateTime?
+  providerSubjectId      String?
+  status                 String    @default("NOT_CONNECTED") // NOT_CONNECTED | OTP_PENDING | OTP_VERIFIED | OAUTH_PENDING | CONNECTED | TOKEN_EXPIRED | REAUTH_REQUIRED | DISCONNECTED | ERROR
+  encryptedAccessToken   String?   @db.Text
+  encryptedRefreshToken  String?   @db.Text
+  tokenExpiresAt         DateTime?
+  grantedScopes          String?   @db.Text
+  connectedAt            DateTime?
+  lastUsedAt             DateTime?
+  lastErrorCode          String?
+  lastErrorMessage       String?   @db.Text
+  disconnectedAt         DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  company                Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee               Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  deliveryLogs           EmailDeliveryLog[]
+
+  @@index([companyId, status])
+  @@index([normalizedEmail])
+}
+
+model EmployeeEmailOtp {
+  id              String    @id @default(uuid())
+  employeeId      String
+  companyId       String
+  normalizedEmail String
+  otpHash         String
+  purpose         String    @default("MAILBOX_CONNECT")
+  requestIp       String?
+  expiresAt       DateTime
+  attempts        Int       @default(0)
+  consumedAt      DateTime?
+  invalidatedAt   DateTime?
+  createdAt       DateTime  @default(now())
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee        Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, normalizedEmail, createdAt])
+  @@index([normalizedEmail, createdAt])
+}
+
+model OAuthStateChallenge {
+  id                    String    @id @default(uuid())
+  stateHash             String    @unique
+  employeeId            String
+  companyId             String
+  provider              String    // GMAIL | MICROSOFT
+  verifiedEmail         String
+  codeVerifierEncrypted String    @db.Text
+  redirectTarget        String?
+  expiresAt             DateTime
+  consumedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  company               Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee              Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, createdAt])
+}
+
+model CompanyEmailIntegrationSettings {
+  id                      String   @id @default(uuid())
+  companyId               String   @unique
+  autoSendEnabled         Boolean  @default(true)
+  employeeCanEditCc       Boolean  @default(true)
+  requireConnectedMailbox Boolean  @default(false)
+  gmailEnabled            Boolean  @default(true)
+  microsoftEnabled        Boolean  @default(true)
+  permittedCcDomains      String?  @db.Text
+  reportTemplateHeader    String?
+  reportTemplateFooter    String?  @db.Text
+  testMode                Boolean  @default(false)
+  testRecipientOverride   String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  company                 Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model EmployeeReportEmailSettings {
+  id                 String   @id @default(uuid())
+  employeeId         String   @unique
+  companyId          String
+  autoSendEnabled    Boolean  @default(true)
+  useCompanyDefaults Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  company            Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee           Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+}
+
+model ReportCcRecipient {
+  id         String    @id @default(uuid())
+  scope      String    // COMPANY_DEFAULT | EMPLOYEE
+  companyId  String
+  employeeId String?
+  email      String
+  createdBy  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([scope, companyId, employeeId, email])
+  @@index([companyId, scope])
+  @@index([employeeId, scope])
+}
+
+model DailyCheckoutReport {
+  id              String             @id @default(uuid())
+  employeeId      String
+  companyId       String
+  attendanceLogId String?
+  attendanceDate  DateTime
+  reportSnapshot  Json
+  reportVersion   Int                @default(1)
+  createdAt       DateTime           @default(now())
+  company         Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee        Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  attendanceLog   AttendanceLog?     @relation(fields: [attendanceLogId], references: [id], onDelete: SetNull)
+  deliveryLogs    EmailDeliveryLog[]
+
+  @@unique([attendanceLogId, reportVersion])
+  @@index([companyId, attendanceDate])
+  @@index([employeeId, attendanceDate])
+}
+
+model EmailDeliveryLog {
+  id                  String                   @id @default(uuid())
+  reportId            String?
+  employeeId          String
+  companyId           String
+  connectionId        String?
+  provider            String                   // GMAIL | MICROSOFT | NONE
+  authenticatedSender String?
+  toRecipients        String                   @db.Text
+  ccRecipients        String                   @db.Text
+  subject             String
+  providerMessageId   String?
+  idempotencyKey      String                   @unique
+  status              String                   @default("PENDING") // PENDING | PROCESSING | ACCEPTED_BY_PROVIDER | SENT | DELIVERY_CONFIRMED | RETRYING | FAILED | SKIPPED | CANCELLED
+  attemptCount        Int                      @default(0)
+  nextRetryAt         DateTime?
+  lastErrorCode       String?
+  safeErrorMessage    String?                  @db.Text
+  isTest              Boolean                  @default(false)
+  acceptedAt          DateTime?
+  sentAt              DateTime?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  company             Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee            Employee                 @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  report              DailyCheckoutReport?     @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  connection          EmployeeEmailConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status, createdAt])
+  @@index([employeeId, createdAt])
+  @@index([status, nextRetryAt])
+}
+
+model EmailAuditLog {
+  id         String    @id @default(uuid())
+  actorId    String
+  companyId  String
+  employeeId String?
+  action     String
+  metadata   Json?
+  createdAt  DateTime  @default(now())
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@index([employeeId, createdAt])
 }
 
 model PermissionRequest {
@@ -414,8 +598,17 @@ model Company {
   permissionRequests      PermissionRequest[]
   leaveMonthlyBalances    LeaveMonthlyBalance[]
   Payslip                 Payslip[]
-  dailyWorkReports        DailyWorkReport[]
-  employeeMailConfigs     EmployeeMailConfig[]
+  dailyWorkReports               DailyWorkReport[]
+  employeeMailConfigs            EmployeeMailConfig[]
+  emailConnections               EmployeeEmailConnection[]
+  emailOtps                      EmployeeEmailOtp[]
+  oauthStateChallenges           OAuthStateChallenge[]
+  emailIntegrationSettings       CompanyEmailIntegrationSettings?
+  employeeReportEmailSettings    EmployeeReportEmailSettings[]
+  reportCcRecipients             ReportCcRecipient[]
+  dailyCheckoutReports           DailyCheckoutReport[]
+  emailDeliveryLogs              EmailDeliveryLog[]
+  emailAuditLogs                 EmailAuditLog[]
 }
 
 model CourseEnrollment {
@@ -563,6 +756,14 @@ model Employee {
   companyHistory          EmployeeCompanyHistory[]
   dailyWorkReports        DailyWorkReport[]
   mailConfig              EmployeeMailConfig?
+  emailConnection         EmployeeEmailConnection?
+  emailOtps               EmployeeEmailOtp[]
+  oauthStateChallenges    OAuthStateChallenge[]
+  reportEmailSettings     EmployeeReportEmailSettings?
+  reportCcRecipients      ReportCcRecipient[]
+  dailyCheckoutReports    DailyCheckoutReport[]
+  emailDeliveryLogs       EmailDeliveryLog[]
+  emailAuditLogs          EmailAuditLog[]
 
   @@unique([companyId, employeeCode])
   @@index([companyId, status])
