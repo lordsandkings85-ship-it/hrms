@@ -30,10 +30,13 @@ export class AdminEmailIntegrationController {
 
   @Get('settings')
   @Permissions({ module: 'settings', action: 'view' })
-  async getSettings(@CurrentUser() user: AuthUser, @Req() req: Request) {
-    const xfProto = req.headers['x-forwarded-proto'];
-    const proto = typeof xfProto === 'string' && xfProto.trim() ? xfProto.split(',')[0].trim() : req.protocol;
-    const host = (req.get('host') || '').trim();
+  async getSettings(@CurrentUser() user: AuthUser, @Req() req?: Request) {
+    const xfProto = req?.headers?.['x-forwarded-proto'];
+    const proto =
+      typeof xfProto === 'string' && xfProto.trim()
+        ? xfProto.split(',')[0].trim()
+        : req?.protocol;
+    const host = (req?.get?.('host') || '').trim();
     const fallbackGoogle = deriveBackendCallbackUri('GMAIL', proto, host);
     const fallbackMs = deriveBackendCallbackUri('MICROSOFT', proto, host);
 
