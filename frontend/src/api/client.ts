@@ -1532,13 +1532,15 @@ export const emailIntegrationApi = {
       '/email-integration/otp/verify',
       { method: 'POST', body: JSON.stringify(data) },
     ),
-  connectGmail: () =>
+  connectGmail: (emailHint?: string) =>
     api<{ authorizationUrl: string; expiresAt: string }>('/email-integration/gmail/connect', {
       method: 'POST',
+      body: JSON.stringify(emailHint ? { emailHint } : {}),
     }),
-  connectOutlook: () =>
+  connectOutlook: (emailHint?: string) =>
     api<{ authorizationUrl: string; expiresAt: string }>('/email-integration/outlook/connect', {
       method: 'POST',
+      body: JSON.stringify(emailHint ? { emailHint } : {}),
     }),
   reconnect: (provider?: 'GMAIL' | 'MICROSOFT') =>
     api<{ authorizationUrl: string; expiresAt: string }>('/email-integration/reconnect', {

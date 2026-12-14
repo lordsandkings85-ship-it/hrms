@@ -228,7 +228,9 @@ export default function EmailIntegrationPage() {
   const fixedTo = statusData?.fixedTo || 'hello@lordsandkingsagro.com';
   const canEditCc = statusData?.cc?.employeeCanEditCc !== false;
   const isConnected = connStatus === 'CONNECTED';
-  const canAuthorizeOAuth = Boolean(otpVerifiedEmail || statusData?.pendingOtpVerified);
+  const otpRequired = Boolean(statusData?.policy?.otpRequired);
+  const resendConfigured = Boolean(statusData?.policy?.resendConfigured);
+  const canAuthorizeOAuth = !otpRequired || Boolean(otpVerifiedEmail || statusData?.pendingOtpVerified);
 
   const handleAddCc = () => {
     const clean = newCcEmail.trim().toLowerCase();
@@ -416,10 +418,16 @@ export default function EmailIntegrationPage() {
             <span className="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-400 text-xs font-extrabold flex items-center justify-center">
               1
             </span>
-            <h2 className="text-base font-bold text-[var(--text-primary)]">Verify Personal Email (OTP)</h2>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              {otpRequired ? 'Verify Personal Email (OTP)' : 'Email Verification (Optional — Resend Not Required)'}
+            </h2>
           </div>
           <p className="text-xs text-[var(--text-secondary)]">
-            Enter the Gmail, Outlook, Hotmail, or Microsoft 365 email address you want to connect. A 6-digit verification code will be emailed via Resend.
+            {otpRequired
+              ? 'Enter the Gmail, Outlook, Hotmail, or Microsoft 365 email address you want to connect. A 6-digit verification code will be emailed via Resend.'
+              : resendConfigured
+                ? 'OTP is optional per company policy. You can optionally enter an email hint below or click Connect Gmail / Outlook directly in Step 2.'
+                : 'Resend OTP is disabled on this server. Optionally enter your email below as a login hint and click Connect Gmail / Outlook directly in Step 2 — Google/Microsoft will verify your mailbox on sign-in.'}
           </p>
 
           <div className="flex gap-2">
@@ -453,7 +461,7 @@ export default function EmailIntegrationPage() {
                 <button
                   type="button"
                   onClick={() => requestOtpMut.mutate()}
-                  disabled={requestOtpMut.isPending || cooldown > 0 || !EMAIL_RE.test(emailInput.trim())}
+                  disabled={!resendConfigured || requestOtpMut.isPending || cooldown > 0 || !EMAIL_RE.test(emailInput.trim())}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 whitespace-nowrap cursor-pointer"
                 >
                   {requestOtpMut.isPending ? 'Sending...' : cooldown > 0 ? `Resend (${cooldown}s)` : 'Send OTP'}
@@ -461,29 +469,31 @@ export default function EmailIntegrationPage() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">6-Digit OTP Code</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={otpInput}
-                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="123456"
-                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-sm font-mono tracking-[0.25em] text-[var(--text-primary)] focus:outline-none focus:border-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => verifyOtpMut.mutate()}
-                  disabled={verifyOtpMut.isPending || otpInput.length !== 6}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
-                >
-                  <KeyRound size={13} />
-                  {verifyOtpMut.isPending ? 'Verifying...' : 'Verify OTP'}
-                </button>
+            {resendConfigured && (
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">6-Digit OTP Code</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-alt)] border border-[var(--border)] text-sm font-mono tracking-[0.25em] text-[var(--text-primary)] focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => verifyOtpMut.mutate()}
+                    disabled={verifyOtpMut.isPending || otpInput.length !== 6}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
+                  >
+                    <KeyRound size={13} />
+                    {verifyOtpMut.isPending ? 'Verifying...' : 'Verify OTP'}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {otpVerifiedEmail && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400 flex items-center gap-2">
@@ -515,7 +525,7 @@ export default function EmailIntegrationPage() {
             <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => startOAuth(() => emailIntegrationApi.connectGmail())}
+                onClick={() => startOAuth(() => emailIntegrationApi.connectGmail(emailInput.trim() || undefined))}
                 disabled={!canAuthorizeOAuth || statusData?.policy?.gmailEnabled === false}
                 className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] hover:border-emerald-500/50 text-sm font-bold text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
               >
@@ -528,7 +538,7 @@ export default function EmailIntegrationPage() {
 
               <button
                 type="button"
-                onClick={() => startOAuth(() => emailIntegrationApi.connectOutlook())}
+                onClick={() => startOAuth(() => emailIntegrationApi.connectOutlook(emailInput.trim() || undefined))}
                 disabled={!canAuthorizeOAuth || statusData?.policy?.microsoftEnabled === false}
                 className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] hover:border-sky-500/50 text-sm font-bold text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
               >

@@ -64,6 +64,7 @@ export class AdminEmailIntegrationController {
           autoSendEnabled: dto.autoSendEnabled ?? true,
           employeeCanEditCc: dto.employeeCanEditCc ?? true,
           requireConnectedMailbox: dto.requireConnectedMailbox ?? false,
+          requireOtpVerification: dto.requireOtpVerification ?? false,
           gmailEnabled: dto.gmailEnabled ?? true,
           microsoftEnabled: dto.microsoftEnabled ?? true,
           permittedCcDomains: dto.permittedCcDomains?.trim() || null,
@@ -77,6 +78,9 @@ export class AdminEmailIntegrationController {
           ...(dto.employeeCanEditCc !== undefined ? { employeeCanEditCc: dto.employeeCanEditCc } : {}),
           ...(dto.requireConnectedMailbox !== undefined
             ? { requireConnectedMailbox: dto.requireConnectedMailbox }
+            : {}),
+          ...(dto.requireOtpVerification !== undefined
+            ? { requireOtpVerification: dto.requireOtpVerification }
             : {}),
           ...(dto.gmailEnabled !== undefined ? { gmailEnabled: dto.gmailEnabled } : {}),
           ...(dto.microsoftEnabled !== undefined ? { microsoftEnabled: dto.microsoftEnabled } : {}),

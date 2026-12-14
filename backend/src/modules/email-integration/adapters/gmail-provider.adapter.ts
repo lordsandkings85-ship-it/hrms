@@ -161,6 +161,14 @@ export class GmailProviderAdapter implements EmailProviderAdapter {
         res.status,
       );
     }
+    if (data.email_verified === false) {
+      throw new EmailProviderError(
+        'Google account email address is not verified',
+        'EMAIL_NOT_VERIFIED',
+        'PERMANENT',
+        403,
+      );
+    }
     return {
       email: normalizeEmail(String(data.email)),
       subjectId: String(data.sub || data.email),

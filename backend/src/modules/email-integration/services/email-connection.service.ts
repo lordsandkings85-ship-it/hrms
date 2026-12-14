@@ -158,6 +158,8 @@ export class EmailConnectionService {
           companyBundle.settings.autoSendEnabled && (empSettings?.autoSendEnabled ?? true),
         companyAutoSendEnabled: companyBundle.settings.autoSendEnabled,
         requireConnectedMailbox: companyBundle.settings.requireConnectedMailbox,
+        requireOtpVerification: companyBundle.settings.requireOtpVerification,
+        otpRequired: Boolean(companyBundle.settings.requireOtpVerification && envStatus.resendConfigured),
         gmailEnabled: companyBundle.settings.gmailEnabled && envStatus.gmailConfigured,
         microsoftEnabled: companyBundle.settings.microsoftEnabled && envStatus.microsoftConfigured,
         resendConfigured: envStatus.resendConfigured,
@@ -170,9 +172,12 @@ export class EmailConnectionService {
     userId: string;
     provider: MailboxProvider;
     isReconnect?: boolean;
+    emailHint?: string;
   }) {
     const ctx = await this.resolveEmployeeContext(params.userId);
     const { settings } = await this.ensureCompanySettings(ctx.companyId);
+    const envStatus = inspectEmailIntegrationEnv();
+    const otpRequired = Boolean(settings.requireOtpVerification && envStatus.resendConfigured);
 
     if (params.provider === 'GMAIL' && !settings.gmailEnabled) {
       throw new BadRequestException('Gmail integration is disabled by company policy');
@@ -209,11 +214,14 @@ export class EmailConnectionService {
       verifiedEmail = normalizeEmail(conn.normalizedEmail);
     }
 
-    if (!verifiedEmail) {
+    if (otpRequired && !verifiedEmail) {
       throw new BadRequestException(
         'Please enter your personal email and complete the 6-digit OTP verification first.',
       );
     }
+
+    const challengeVerifiedEmail = verifiedEmail || '';
+    const loginHint = verifiedEmail || (params.emailHint ? normalizeEmail(params.emailHint) : undefined);
 
     const state = this.cryptoSvc.randomToken(32);
     const stateHash = this.cryptoSvc.hashSecret(state, 'oauth-state');
@@ -227,7 +235,7 @@ export class EmailConnectionService {
           employeeId: ctx.employee.id,
           companyId: ctx.companyId,
           provider: params.provider,
-          verifiedEmail,
+          verifiedEmail: challengeVerifiedEmail,
           codeVerifierEncrypted: this.cryptoSvc.encrypt(pkce.verifier),
           redirectTarget: `${getFrontendRedirectBase()}/#/settings/email-integration`,
           expiresAt,
@@ -243,11 +251,12 @@ export class EmailConnectionService {
                 employeeId: ctx.employee.id,
                 companyId: ctx.companyId,
                 provider: params.provider,
-                pendingEmail: verifiedEmail,
+                pendingEmail: loginHint || null,
                 status: 'OAUTH_PENDING',
               },
               update: {
                 provider: params.provider,
+                ...(loginHint ? { pendingEmail: loginHint } : {}),
                 status: 'OAUTH_PENDING',
               },
             }),
@@ -258,7 +267,7 @@ export class EmailConnectionService {
           companyId: ctx.companyId,
           employeeId: ctx.employee.id,
           action: params.isReconnect ? 'OAUTH_RECONNECT_STARTED' : 'OAUTH_CONNECT_STARTED',
-          metadata: { provider: params.provider, verifiedEmail },
+          metadata: { provider: params.provider, verifiedEmail: challengeVerifiedEmail || null, otpRequired },
         },
       }),
     ]);
@@ -266,7 +275,7 @@ export class EmailConnectionService {
     const authorizationUrl = await adapter.getAuthorizationUrl({
       state,
       codeChallenge: pkce.challenge,
-      loginHint: verifiedEmail,
+      loginHint,
     });
 
     return { authorizationUrl, expiresAt };
@@ -348,7 +357,7 @@ export class EmailConnectionService {
       const authenticatedEmail = normalizeEmail(identity.email);
       const verifiedEmail = normalizeEmail(challenge.verifiedEmail);
 
-      if (authenticatedEmail !== verifiedEmail) {
+      if (verifiedEmail && authenticatedEmail !== verifiedEmail) {
         await this.prisma.emailAuditLog.create({
           data: {
             actorId: challenge.employeeId,

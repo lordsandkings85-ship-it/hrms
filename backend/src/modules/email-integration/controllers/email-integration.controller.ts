@@ -63,8 +63,13 @@ export class EmailIntegrationController {
 
   @UseGuards(JwtAuthGuard)
   @Post('gmail/connect')
-  connectGmail(@CurrentUser() user: AuthUser) {
-    return this.connections.beginOAuthConnect({ userId: user.userId, provider: 'GMAIL', isReconnect: false });
+  connectGmail(@CurrentUser() user: AuthUser, @Body() body?: { emailHint?: string }) {
+    return this.connections.beginOAuthConnect({
+      userId: user.userId,
+      provider: 'GMAIL',
+      isReconnect: false,
+      emailHint: body?.emailHint,
+    });
   }
 
   @Get('gmail/callback')
@@ -87,8 +92,13 @@ export class EmailIntegrationController {
 
   @UseGuards(JwtAuthGuard)
   @Post('outlook/connect')
-  connectOutlook(@CurrentUser() user: AuthUser) {
-    return this.connections.beginOAuthConnect({ userId: user.userId, provider: 'MICROSOFT', isReconnect: false });
+  connectOutlook(@CurrentUser() user: AuthUser, @Body() body?: { emailHint?: string }) {
+    return this.connections.beginOAuthConnect({
+      userId: user.userId,
+      provider: 'MICROSOFT',
+      isReconnect: false,
+      emailHint: body?.emailHint,
+    });
   }
 
   @Get('outlook/callback')

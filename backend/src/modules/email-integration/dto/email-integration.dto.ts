@@ -45,6 +45,10 @@ export class UpdateCompanyEmailSettingsDto {
 
   @IsOptional()
   @IsBoolean()
+  requireOtpVerification?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   gmailEnabled?: boolean;
 
   @IsOptional()

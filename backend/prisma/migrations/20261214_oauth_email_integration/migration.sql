@@ -78,6 +78,7 @@ CREATE TABLE `CompanyEmailIntegrationSettings` (
   `autoSendEnabled` BOOLEAN NOT NULL DEFAULT true,
   `employeeCanEditCc` BOOLEAN NOT NULL DEFAULT true,
   `requireConnectedMailbox` BOOLEAN NOT NULL DEFAULT false,
+  `requireOtpVerification` BOOLEAN NOT NULL DEFAULT false,
   `gmailEnabled` BOOLEAN NOT NULL DEFAULT true,
   `microsoftEnabled` BOOLEAN NOT NULL DEFAULT true,
   `permittedCcDomains` TEXT NULL,

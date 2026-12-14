@@ -33,6 +33,7 @@ export default function AdminEmailIntegrationPage() {
   const [autoSendEnabled, setAutoSendEnabled] = useState(true);
   const [employeeCanEditCc, setEmployeeCanEditCc] = useState(true);
   const [requireConnectedMailbox, setRequireConnectedMailbox] = useState(false);
+  const [requireOtpVerification, setRequireOtpVerification] = useState(false);
   const [gmailEnabled, setGmailEnabled] = useState(true);
   const [microsoftEnabled, setMicrosoftEnabled] = useState(true);
   const [permittedCcDomains, setPermittedCcDomains] = useState('');
@@ -48,6 +49,7 @@ export default function AdminEmailIntegrationPage() {
     setAutoSendEnabled(s.autoSendEnabled !== false);
     setEmployeeCanEditCc(s.employeeCanEditCc !== false);
     setRequireConnectedMailbox(Boolean(s.requireConnectedMailbox));
+    setRequireOtpVerification(Boolean(s.requireOtpVerification));
     setGmailEnabled(s.gmailEnabled !== false);
     setMicrosoftEnabled(s.microsoftEnabled !== false);
     setPermittedCcDomains(s.permittedCcDomains || '');
@@ -66,6 +68,7 @@ export default function AdminEmailIntegrationPage() {
         autoSendEnabled,
         employeeCanEditCc,
         requireConnectedMailbox,
+        requireOtpVerification,
         gmailEnabled,
         microsoftEnabled,
         permittedCcDomains,
@@ -241,6 +244,10 @@ export default function AdminEmailIntegrationPage() {
           <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
             <input type="checkbox" checked={requireConnectedMailbox} onChange={(e) => setRequireConnectedMailbox(e.target.checked)} />
             <span>Require connected mailbox (audit reminder)</span>
+          </label>
+          <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
+            <input type="checkbox" checked={requireOtpVerification} onChange={(e) => setRequireOtpVerification(e.target.checked)} />
+            <span>Require Resend OTP before OAuth</span>
           </label>
           <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
             <input type="checkbox" checked={gmailEnabled} onChange={(e) => setGmailEnabled(e.target.checked)} />

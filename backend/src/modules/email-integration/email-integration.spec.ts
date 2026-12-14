@@ -242,6 +242,75 @@ describe('EmailConnectionService OAuth state, replay & mailbox mismatch protecti
     );
     await expect(svc.updateEmployeeCc('u-1', { ccRecipients: ['x@y.com'] })).rejects.toThrow(ForbiddenException);
   });
+
+  it('allows direct 1-click Gmail OAuth connect when Resend OTP is not required', async () => {
+    const cryptoSvc = new TokenCryptoService();
+    let storedChallenge: any = null;
+
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn(async () => ({
+          id: 'u-1',
+          companyId: 'c-1',
+          employee: { id: 'e-1', companyId: 'c-1', firstName: 'Hari', employeeCode: 'E1' },
+        })),
+      },
+      companyEmailIntegrationSettings: {
+        findUnique: jest.fn(async () => ({
+          companyId: 'c-1',
+          requireOtpVerification: false,
+          gmailEnabled: true,
+          microsoftEnabled: true,
+        })),
+      },
+      reportCcRecipient: { findMany: jest.fn(async () => [{ email: 'chidambaram.ms@gmail.com' }]) },
+      employeeEmailConnection: {
+        findUnique: jest.fn(async () => null),
+        upsert: jest.fn(async () => ({})),
+      },
+      oAuthStateChallenge: {
+        create: jest.fn(async (args: any) => {
+          storedChallenge = { id: 'st-direct', consumedAt: null, ...args.data };
+          return storedChallenge;
+        }),
+        findUnique: jest.fn(async () => storedChallenge),
+        updateMany: jest.fn(async () => {
+          storedChallenge.consumedAt = new Date();
+          return { count: 1 };
+        }),
+      },
+      emailAuditLog: { create: jest.fn(async () => ({})) },
+      $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
+    };
+
+    const gmail: any = {
+      isConfigured: () => true,
+      getAuthorizationUrl: jest.fn(async (p: any) => `https://accounts.google.com/o/oauth2/v2/auth?state=${p.state}`),
+      exchangeAuthorizationCode: jest.fn(async () => ({
+        accessToken: 'at-direct',
+        refreshToken: 'rt-direct',
+        expiresAt: new Date(Date.now() + 3600_000),
+        grantedScopes: 'gmail.send openid email',
+      })),
+      getAuthenticatedMailbox: jest.fn(async () => ({ email: 'directuser@gmail.com', subjectId: 'sub-9' })),
+    };
+
+    const svc = new EmailConnectionService(prisma, cryptoSvc, gmail, new MicrosoftGraphProviderAdapter());
+    const authStart = await svc.beginOAuthConnect({ userId: 'u-1', provider: 'GMAIL' });
+    const rawState = new URL(authStart.authorizationUrl).searchParams.get('state')!;
+    const cb = await svc.handleOAuthCallback({ provider: 'GMAIL', code: 'g-code', state: rawState });
+
+    expect(cb.ok).toBe(true);
+    expect(cb.redirectUrl).toContain('oauth=success');
+    expect(prisma.employeeEmailConnection.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: 'CONNECTED',
+          normalizedEmail: 'directuser@gmail.com',
+        }),
+      }),
+    );
+  });
 });
 
 describe('Gmail & Microsoft adapters + HTML escaping + Checkout non-blocking queue', () => {

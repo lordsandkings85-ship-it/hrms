@@ -257,6 +257,7 @@ model CompanyEmailIntegrationSettings {
   autoSendEnabled         Boolean  @default(true)
   employeeCanEditCc       Boolean  @default(true)
   requireConnectedMailbox Boolean  @default(false)
+  requireOtpVerification  Boolean  @default(false)
   gmailEnabled            Boolean  @default(true)
   microsoftEnabled        Boolean  @default(true)
   permittedCcDomains      String?  @db.Text
