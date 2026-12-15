@@ -20,7 +20,7 @@ export class AnnouncementsService {
     });
   }
 
-  async list(companyId: string, userId?: string) {
+  async list(_companyId: string, _userId?: string) {
     const raw = await this.prisma.announcement.findMany({
       where: { isActive: true },
       orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
@@ -28,7 +28,7 @@ export class AnnouncementsService {
     return this.deduplicate(raw);
   }
 
-  async listAll(companyId: string, userId?: string) {
+  async listAll(_companyId: string, _userId?: string) {
     const raw = await this.prisma.announcement.findMany({
       orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
     });

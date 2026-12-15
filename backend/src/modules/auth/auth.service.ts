@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'crypto';
+
 import * as bcrypt from 'bcrypt';
 import { authenticator } from 'otplib';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -10,7 +10,7 @@ import { getClientIp } from '../../utils/ip.util';
 import { isApprover } from '../../common/approver';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
-import { RefreshDto } from './dto/refresh.dto';
+
 import { SecurityService } from '../security/security.service';
 import { DeviceContextDto } from '../security/dto/device-context.dto';
 import type { Request } from 'express';
@@ -286,7 +286,7 @@ export class AuthService {
       },
     });
     if (!user) throw new UnauthorizedException('User not found');
-    const { passwordHash, mfaSecret, ...safeUser } = user;
+    const { passwordHash: _passwordHash, mfaSecret: _mfaSecret, ...safeUser } = user;
 
     // Strict approver principal for company-wide HR approval alerts.
     let canApproveApproval = !!user.isSuperAdmin || !!user.role?.isSystem;

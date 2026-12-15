@@ -112,7 +112,7 @@ export class CompanyScopeGuard implements CanActivate {
 
     for (const companyId of allowedCompanyIds) {
       const values: any[] = [];
-      for (const table of companyScopedTables) {
+      for (const _table of companyScopedTables) {
         values.push(id, companyId);
       }
 
@@ -150,7 +150,7 @@ export class CompanyScopeGuard implements CanActivate {
     ];
 
     const values: any[] = [];
-    for (const t of employeeOwnedTables) {
+    for (const _t of employeeOwnedTables) {
       values.push(id);
     }
 

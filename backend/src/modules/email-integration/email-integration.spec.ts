@@ -4,7 +4,6 @@ import { ResendOtpService } from './services/resend-otp.service';
 import { GmailProviderAdapter } from './adapters/gmail-provider.adapter';
 import { MicrosoftGraphProviderAdapter } from './adapters/microsoft-graph-provider.adapter';
 import { EmailConnectionService } from './services/email-connection.service';
-import { EmailDeliveryQueueService } from './services/email-delivery-queue.service';
 import {
   FIXED_PRIMARY_TO_EMAIL,
   getFrontendRedirectBase,

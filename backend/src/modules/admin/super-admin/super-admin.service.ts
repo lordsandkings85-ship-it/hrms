@@ -42,7 +42,7 @@ export class SuperAdminService {
   }
 
   async provisionTenant(data: any) {
-    const { companyName, domain, adminEmail, adminPassword, adminFirstName, adminLastName } = data;
+    const { companyName, domain: _domain, adminEmail, adminPassword, adminFirstName, adminLastName } = data;
 
     // Check if email exists globally
     const existingUser = await this.prisma.user.findUnique({ where: { email: adminEmail } });

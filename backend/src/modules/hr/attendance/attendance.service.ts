@@ -144,7 +144,6 @@ export class AttendanceService {
   /** Resolve the current shift assignment (respecting effectiveFrom/effectiveTo) for an employee on a given date */
   private async resolveShiftContext(companyId: string, employeeId: string, date: Date) {
     const startOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
     const assignment = await this.prisma.shiftAssignment.findFirst({
       where: {
         employeeId,

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CompanyScopeGuard } from '../../../common/guards/company-scope.guard';
 import { CurrentUser, AuthUser } from '../../../common/decorators/current-user.decorator';

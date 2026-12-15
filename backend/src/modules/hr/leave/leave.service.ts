@@ -2,7 +2,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
-import { getGroupParentCompanyIds, holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
+import { holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
 
 @Injectable()
 export class LeaveService {

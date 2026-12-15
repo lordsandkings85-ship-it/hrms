@@ -5,7 +5,6 @@ import { UpdateEmployeeDto } from './dto/update-employee.dto';
 import { CreateLoginDto, ResetPasswordDto, ToggleLoginDto } from './dto/manage-login.dto';
 import { MailService } from '../../../common/mail/mail.service';
 import * as bcrypt from 'bcrypt';
-import * as crypto from 'crypto';
 import {
   encryptPiiFields,
   decryptPiiFields,
@@ -20,7 +19,7 @@ export class EmployeesService {
   constructor(private prisma: PrismaService, private mail: MailService) {}
 
   async create(companyId: string, userId: string, dto: CreateEmployeeDto) {
-    const { password, workingDaysPerWeek, ctc, roleName, contactInfo, paymentInfo, adminInfo, personalInfo, familyMembers, emergencyContacts, experiences, immigrations, documentInfos, certifications, qualifications, ...employeeData } = dto;
+    const { password, workingDaysPerWeek, ctc: _ctc, roleName: _roleName, contactInfo, paymentInfo, adminInfo, personalInfo, familyMembers, emergencyContacts, experiences, immigrations, documentInfos, certifications, qualifications, ...employeeData } = dto;
     if (!(employeeData as any).pan && (personalInfo as any)?.panNo) (employeeData as any).pan = (personalInfo as any).panNo;
     if (!(employeeData as any).aadhaar && (adminInfo as any)?.aadhaarCardNo) (employeeData as any).aadhaar = (adminInfo as any).aadhaarCardNo;
     if (!(employeeData as any).uan && (adminInfo as any)?.uan) (employeeData as any).uan = (adminInfo as any).uan;
@@ -275,7 +274,7 @@ export class EmployeesService {
     });
     if (!exists) throw new NotFoundException('Employee not found');
 
-    const { password, workingDaysPerWeek, ctc, roleName, experience, contactInfo, paymentInfo, adminInfo, personalInfo, familyMembers, emergencyContacts, experiences, immigrations, documentInfos, certifications, qualifications, ...employeeData } = dto;
+    const { password: _password, workingDaysPerWeek, ctc: _ctc, roleName: _roleName, experience: _experience, contactInfo, paymentInfo, adminInfo, personalInfo, familyMembers, emergencyContacts, experiences, immigrations, documentInfos, certifications, qualifications, ...employeeData } = dto;
     if (!(employeeData as any).pan && (personalInfo as any)?.panNo) (employeeData as any).pan = (personalInfo as any).panNo;
     if (!(employeeData as any).aadhaar && (adminInfo as any)?.aadhaarCardNo) (employeeData as any).aadhaar = (adminInfo as any).aadhaarCardNo;
     if (!(employeeData as any).uan && (adminInfo as any)?.uan) (employeeData as any).uan = (adminInfo as any).uan;
@@ -296,13 +295,13 @@ export class EmployeesService {
           paymentInfo: paymentInfo ? (() => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...pi } = paymentInfo as any; const enc = encryptNestedPii(pi, 'paymentInfo'); return { upsert: { create: enc, update: enc } }; })() : undefined,
           adminInfo: adminInfo ? (() => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...ai } = adminInfo as any; const enc = encryptNestedPii(ai, 'adminInfo'); return { upsert: { create: enc, update: enc } }; })() : undefined,
           personalInfo: personalInfo ? (() => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...psi } = personalInfo as any; const enc = encryptNestedPii(psi, 'personalInfo'); return { upsert: { create: enc, update: enc } }; })() : undefined,
-          familyMembers: familyMembers ? { deleteMany: {}, create: normalizeNestedDates(familyMembers.map(f => { const { id, employeeId, createdAt, updatedAt, ...rest } = f as any; return rest; })) } : undefined,
-          emergencyContacts: emergencyContacts ? { deleteMany: {}, create: emergencyContacts.map(e => { const { id, employeeId, createdAt, updatedAt, ...rest } = e as any; return rest; }) } : undefined,
-          experiences: experiences ? { deleteMany: {}, create: normalizeNestedDates(experiences.map(e => { const { id, employeeId, createdAt, updatedAt, ...rest } = e as any; return rest; }), ['startDate', 'endDate']) } : undefined,
-          immigrations: immigrations ? { deleteMany: {}, create: normalizeNestedDates(immigrations.map(i => { const { id, employeeId, createdAt, updatedAt, ...rest } = i as any; return rest; }), ['issuedDate', 'expiryDate']).map((i) => encryptNestedPii(i, 'immigrationInfo')) } : undefined,
-          documentInfos: documentInfos ? { deleteMany: {}, create: normalizeNestedDates(documentInfos.map(d => { const { id, employeeId, createdAt, updatedAt, ...rest } = d as any; return rest; })) } : undefined,
-          certifications: certifications ? { deleteMany: {}, create: normalizeNestedDates(certifications.map(c => { const { id, employeeId, createdAt, updatedAt, ...rest } = c as any; return rest; })) } : undefined,
-          qualifications: qualifications ? { deleteMany: {}, create: normalizeNestedDates(qualifications.map(q => { const { id, employeeId, createdAt, updatedAt, ...rest } = q as any; return rest; })) } : undefined,
+          familyMembers: familyMembers ? { deleteMany: {}, create: normalizeNestedDates(familyMembers.map(f => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = f as any; return rest; })) } : undefined,
+          emergencyContacts: emergencyContacts ? { deleteMany: {}, create: emergencyContacts.map(e => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = e as any; return rest; }) } : undefined,
+          experiences: experiences ? { deleteMany: {}, create: normalizeNestedDates(experiences.map(e => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = e as any; return rest; }), ['startDate', 'endDate']) } : undefined,
+          immigrations: immigrations ? { deleteMany: {}, create: normalizeNestedDates(immigrations.map(i => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = i as any; return rest; }), ['issuedDate', 'expiryDate']).map((i) => encryptNestedPii(i, 'immigrationInfo')) } : undefined,
+          documentInfos: documentInfos ? { deleteMany: {}, create: normalizeNestedDates(documentInfos.map(d => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = d as any; return rest; })) } : undefined,
+          certifications: certifications ? { deleteMany: {}, create: normalizeNestedDates(certifications.map(c => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = c as any; return rest; })) } : undefined,
+          qualifications: qualifications ? { deleteMany: {}, create: normalizeNestedDates(qualifications.map(q => { const { id: _i, employeeId: _e, createdAt: _c, updatedAt: _u, ...rest } = q as any; return rest; })) } : undefined,
         },
       });
 

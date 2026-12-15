@@ -13,8 +13,6 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { isGroupWideUser } from '../../../utils/group-access.util';
 import {
   FIXED_PRIMARY_TO_EMAIL,
-  MailboxProvider,
-  normalizeEmail,
 } from '../email-integration.config';
 import { EmailProviderError } from '../adapters/email-provider.adapter';
 import { EmailConnectionService } from './email-connection.service';

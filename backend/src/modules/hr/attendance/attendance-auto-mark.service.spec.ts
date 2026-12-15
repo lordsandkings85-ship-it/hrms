@@ -184,7 +184,6 @@ describe('AttendanceAutoMarkService', () => {
       markMissingCheckouts: jest.fn(async () => ({ marked: 0 })),
     };
     const svc = new AttendanceAutoMarkService(prisma as any, attendance as any);
-    const today = new Date();
 
     await svc.markToday();
 
