@@ -88,22 +88,6 @@ export function renderDailyReportEmail(
         </tr>
       </table>
 
-      <h2 style="margin:0 0 10px 0;font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#475569;">Attendance Summary (Calculated by HRMS)</h2>
-      <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
-        <tr>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Attendance Date:</b><br/>${esc(snapshot.attendanceDateIso)}</td>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Shift:</b><br/>${esc(snapshot.attendance.shiftLabel)}</td>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Check-in:</b><br/>${esc(snapshot.attendance.checkInLabel)}</td>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Check-out:</b><br/>${esc(snapshot.attendance.checkOutLabel)}</td>
-        </tr>
-        <tr>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;"><b>Working Duration:</b><br/>${esc(snapshot.attendance.workedDuration)}</td>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;"><b>Extra Duration:</b><br/>${esc(snapshot.attendance.extraDuration)}</td>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;"><b>Status:</b><br/>${esc(snapshot.attendance.attendanceStatus)} (${esc(snapshot.attendance.checkoutType)})</td>
-          <td style="padding:8px 10px;border:1px solid #e2e8f0;"><b>Late Status:</b><br/>${esc(snapshot.attendance.lateStatus)}</td>
-        </tr>
-      </table>
-
       ${
         snapshot.attendance.regularizationNote
           ? `<div style="margin-bottom:14px;padding:10px 12px;border-radius:8px;background:#ecfeff;border:1px solid #a5f3fc;font-size:12px;color:#155e75;"><b>Approved Regularization:</b> ${esc(snapshot.attendance.regularizationNote)}</div>`
@@ -147,12 +131,6 @@ export function renderDailyReportEmail(
     `Name: ${snapshot.employee.name} (${snapshot.employee.employeeCode})`,
     `Department: ${snapshot.employee.department} | Designation: ${snapshot.employee.designation}`,
     `Company: ${snapshot.employee.companyName}`,
-    '',
-    'ATTENDANCE SUMMARY (CALCULATED):',
-    `Date: ${snapshot.attendanceDateIso} | Shift: ${snapshot.attendance.shiftLabel}`,
-    `Check-in: ${snapshot.attendance.checkInLabel} | Check-out: ${snapshot.attendance.checkOutLabel}`,
-    `Worked: ${snapshot.attendance.workedDuration} | Extra: ${snapshot.attendance.extraDuration}`,
-    `Status: ${snapshot.attendance.attendanceStatus} (${snapshot.attendance.checkoutType}) | Late: ${snapshot.attendance.lateStatus}`,
     snapshot.attendance.regularizationNote ? `Approved Regularization: ${snapshot.attendance.regularizationNote}` : '',
     snapshot.attendance.noWorkReason ? `No-Work Reason: ${snapshot.attendance.noWorkReason}` : '',
     '',

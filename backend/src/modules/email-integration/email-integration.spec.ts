@@ -355,6 +355,9 @@ describe('Gmail & Microsoft adapters + HTML escaping + Checkout non-blocking que
     expect(subject).toBe('Daily Work Report - Hari Balaji - 2026-12-14');
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('Attendance Summary');
+    expect(html).not.toContain('Working Duration');
+    expect(text).not.toContain('ATTENDANCE SUMMARY');
     expect(text).toContain('Shipped OAuth mailer');
   });
 
