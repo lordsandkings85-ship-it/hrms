@@ -413,7 +413,7 @@ export class PermissionRequestService {
     }
 
     const hasCompletedPunch = logs.some((l: any) => l.checkIn && l.checkOut && l.checkoutType !== 'NO_WORK');
-    let dayPerms = [{ id: req.id, date: req.date, fromTime: req.fromTime, toTime: req.toTime, minutes: req.minutes }];
+    const dayPerms = [{ id: req.id, date: req.date, fromTime: req.fromTime, toTime: req.toTime, minutes: req.minutes }];
     if (hasCompletedPunch && (this.prisma as any).permissionRequest?.findMany) {
       const existingApproved = await this.prisma.permissionRequest.findMany({
         where: {
