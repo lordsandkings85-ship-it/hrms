@@ -45,6 +45,8 @@ async function bootstrap() {
     .filter(Boolean);
 
   const DEFAULT_PRODUCTION_ORIGINS = [
+    'https://hrms.lordsandkings.co',
+    'https://lordsandkings.co',
     'https://workora-hrms.vercel.app',
     'https://workora-neon.vercel.app',
     'https://workora-mu.vercel.app',

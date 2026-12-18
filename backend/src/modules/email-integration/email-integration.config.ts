@@ -86,6 +86,8 @@ export function normalizeAndValidateCcList(
 }
 
 const DEFAULT_FRONTEND_ORIGINS = [
+  'https://hrms.lordsandkings.co',
+  'https://lordsandkings.co',
   'https://workora-hrms.vercel.app',
   'https://workora-neon.vercel.app',
   'https://workora-mu.vercel.app',
@@ -136,7 +138,7 @@ export function getFrontendRedirectBase(requestOrigin?: string | null): string {
   if (firstCors) return firstCors.replace(/\/+$/, '');
 
   return process.env.NODE_ENV === 'production'
-    ? 'https://workora-hrms.vercel.app'
+    ? 'https://hrms.lordsandkings.co'
     : 'http://localhost:5173';
 }
 

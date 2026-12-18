@@ -500,7 +500,7 @@ describe('Gmail & Microsoft adapters + HTML escaping + Checkout non-blocking que
       const auth = await service.beginOAuthConnect({
         userId: 'u-1',
         provider: 'GMAIL',
-        requestOrigin: 'https://workora-hrms.vercel.app',
+        requestOrigin: 'https://hrms.lordsandkings.co',
       });
 
       expect(auth.authorizationUrl).toContain('demo-client-id.apps.googleusercontent.com');
@@ -508,7 +508,10 @@ describe('Gmail & Microsoft adapters + HTML escaping + Checkout non-blocking que
         encodeURIComponent('https://hrms-backend-rl2c.onrender.com/api/v1/email-integration/gmail/callback'),
       );
       expect(challenges[0].redirectTarget).toBe(
-        'https://workora-hrms.vercel.app/#/settings/email-integration',
+        'https://hrms.lordsandkings.co/#/settings/email-integration',
+      );
+      expect(getFrontendRedirectBase('https://workora-hrms.vercel.app')).toBe(
+        'https://workora-hrms.vercel.app',
       );
       expect(getFrontendRedirectBase('https://evil.attacker.example')).not.toContain('evil.attacker');
     } finally {
