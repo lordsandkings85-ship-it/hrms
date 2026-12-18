@@ -46,7 +46,6 @@ async function bootstrap() {
 
   const DEFAULT_PRODUCTION_ORIGINS = [
     'https://hrms.lordsandkings.co',
-    'https://lordsandkings.co',
     'https://workora-hrms.vercel.app',
     'https://workora-neon.vercel.app',
     'https://workora-mu.vercel.app',
@@ -64,9 +63,9 @@ async function bootstrap() {
     : process.env.NODE_ENV === 'production'
       ? DEFAULT_PRODUCTION_ORIGINS
       : [
-          /^http:\/\/localhost(:\d+)?$/,
-          /^http:\/\/127\.0\.0\.1(:\d+)?$/,
-        ];
+        /^http:\/\/localhost(:\d+)?$/,
+        /^http:\/\/127\.0\.0\.1(:\d+)?$/,
+      ];
 
   app.enableCors({
     origin: (origin, callback) => {

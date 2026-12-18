@@ -87,7 +87,6 @@ export function normalizeAndValidateCcList(
 
 const DEFAULT_FRONTEND_ORIGINS = [
   'https://hrms.lordsandkings.co',
-  'https://lordsandkings.co',
   'https://workora-hrms.vercel.app',
   'https://workora-neon.vercel.app',
   'https://workora-mu.vercel.app',
@@ -185,13 +184,13 @@ export function inspectEmailIntegrationEnv() {
     resendConfigured: Boolean(process.env.RESEND_API_KEY?.trim() && process.env.RESEND_FROM_EMAIL?.trim()),
     gmailConfigured: Boolean(
       process.env.GOOGLE_CLIENT_ID?.trim() &&
-        process.env.GOOGLE_CLIENT_SECRET?.trim() &&
-        process.env.GOOGLE_REDIRECT_URI?.trim(),
+      process.env.GOOGLE_CLIENT_SECRET?.trim() &&
+      process.env.GOOGLE_REDIRECT_URI?.trim(),
     ),
     microsoftConfigured: Boolean(
       process.env.MICROSOFT_CLIENT_ID?.trim() &&
-        process.env.MICROSOFT_CLIENT_SECRET?.trim() &&
-        process.env.MICROSOFT_REDIRECT_URI?.trim(),
+      process.env.MICROSOFT_CLIENT_SECRET?.trim() &&
+      process.env.MICROSOFT_REDIRECT_URI?.trim(),
     ),
     missing,
   };
