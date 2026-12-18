@@ -21,7 +21,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|privacy-policy\\.html|terms-of-service\\.html).*)",
+      "source": "/((?!assets/|privacy-policy\\.html|terms-of-service\\.html|googleef5276919de366d1\\.html).*)",
       "destination": "/index.html"
     }
   ]
