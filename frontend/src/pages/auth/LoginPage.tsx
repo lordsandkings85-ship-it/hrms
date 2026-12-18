@@ -159,9 +159,17 @@ export default function LoginPage() {
           </form>
         </div>
 
-        <p className="mt-8 text-[10px] font-semibold uppercase tracking-widest text-muted/50">
-          Workora HRMS · {VERSION}
-        </p>
+        <div className="mt-8 flex items-center justify-center gap-3 text-[10px] font-semibold uppercase tracking-widest text-muted/60">
+          <span>Workora HRMS · {VERSION}</span>
+          <span>·</span>
+          <a href="/privacy-policy.html" target="_blank" rel="noopener noreferrer" className="hover:text-ink underline underline-offset-2">
+            Privacy Policy
+          </a>
+          <span>·</span>
+          <a href="/terms-of-service.html" target="_blank" rel="noopener noreferrer" className="hover:text-ink underline underline-offset-2">
+            Terms of Service
+          </a>
+        </div>
       </div>
     </div>
   );

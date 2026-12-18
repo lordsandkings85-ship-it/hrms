@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Workora HRMS</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.65; color: #0f172a; background: #f8fafc; margin: 0; padding: 32px 16px; }
+      main { max-width: 780px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 36px 32px; box-shadow: 0 4px 24px rgba(15, 23, 42, 0.05); }
+      h1 { margin: 0 0 6px 0; font-size: 26px; color: #064e3b; }
+      .meta { color: #64748b; font-size: 13px; margin-bottom: 24px; }
+      h2 { font-size: 17px; margin: 24px 0 8px 0; color: #0f172a; }
+      p, li { font-size: 14px; color: #334155; }
+      ul { padding-left: 20px; }
+      a { color: #047857; }
+      footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; display: flex; gap: 16px; flex-wrap: wrap; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Workora HRMS — Privacy Policy</h1>
+      <div class="meta">Effective Date: December 18, 2026 · Operated by Lords &amp; Kings Group</div>
+
+      <p>Workora HRMS ("we", "our", or "Workora") is an enterprise Human Resource Management System used by authorized employees and administrators of Lords &amp; Kings Group for attendance tracking, shift management, leave, payroll, and daily work reporting.</p>
+
+      <h2>1. Information We Collect</h2>
+      <ul>
+        <li><strong>Account &amp; HR Profile Data:</strong> Employee name, employee ID, work/personal email address, department, designation, company assignment, and attendance logs.</li>
+        <li><strong>Check-in Evidence (Policy-Configured):</strong> Attendance timestamps, optional live camera check-in photo, and GPS coordinates solely to verify attendance geofencing at check-in.</li>
+        <li><strong>Daily Work Reports:</strong> Work descriptions submitted by employees during attendance checkout.</li>
+        <li><strong>Optional Personal Mailbox OAuth Data:</strong> If an employee voluntarily connects their Gmail or Microsoft Outlook mailbox under <em>Settings &rarr; Email Integration</em>, we store their verified email address, provider subject identifier, and encrypted OAuth tokens.</li>
+      </ul>
+
+      <h2>2. Google API Services &amp; Gmail Data Usage (Limited Use Disclosure)</h2>
+      <p>When you connect a personal Gmail account using Google OAuth 2.0, Workora requests strictly the minimum permissions required:</p>
+      <ul>
+        <li><code>openid</code> &amp; <code>email</code> — solely to verify the authenticated sender email address.</li>
+        <li><code>https://www.googleapis.com/auth/gmail.send</code> — solely to send your Daily Work Report email from your own mailbox at checkout (or a test email requested by you) to the company reporting address (<code>hello@lordsandkingsagro.com</code>) and configured CC recipients.</li>
+      </ul>
+      <p><strong>Workora NEVER reads, searches, accesses, stores, or deletes any emails, drafts, or contacts in your Gmail inbox.</strong></p>
+      <p>Workora HRMS's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+      <h2>3. Data Security, Retention &amp; Revocation</h2>
+      <ul>
+        <li>OAuth access and refresh tokens are encrypted at rest on the backend using AES-256-GCM and are never exposed to client browsers or unauthorized users.</li>
+        <li>We do not sell, rent, or share personal mailbox data or Google user data with third-party advertisers or data brokers.</li>
+        <li>Employees can disconnect their mailbox at any time in <em>Settings &rarr; Email Integration</em>, which immediately clears stored tokens, revokes provider authorization where supported, and stops automated report emails. You may also revoke access anytime from your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Permissions</a> page.</li>
+      </ul>
+
+      <h2>4. Contact Us</h2>
+      <p>For privacy questions, data access, or deletion requests, contact our HRMS administration team at <a href="mailto:hello@lordsandkingsagro.com">hello@lordsandkingsagro.com</a>.</p>
+
+      <footer>
+        <a href="/">Back to Workora HRMS</a>
+        <a href="/terms-of-service.html">Terms of Service</a>
+      </footer>
+    </main>
+  </body>
+</html>
