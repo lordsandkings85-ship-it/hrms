@@ -3,7 +3,12 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { getGroupParentCompanyIds, holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
 import { computeLatePenalty, MAX_LATES_FALLBACK } from './late-allowance.util';
-import { parseSaturdayOffRule, resolveSaturdayWeeklyOff, saturdayOffLabel } from './weekly-off.util';
+import {
+  isEmployeeWeeklyOff,
+  parseSaturdayOffRule,
+  resolveSaturdayWeeklyOff,
+  saturdayOffLabel,
+} from './weekly-off.util';
 import { computeShiftExtraMinutes, getApprovedPermissionMinutesForLog } from './extra-hours.util';
 import { DailyWorkReportMailerService, parseEmailList, validateEmailList } from './daily-work-report-mailer.service';
 import { EmailDeliveryQueueService } from '../../email-integration/services/email-delivery-queue.service';
@@ -210,6 +215,48 @@ export class AttendanceService {
     };
   }
 
+  /** Company override / global fallback for `custom.secondSaturdayOff`. */
+  private async secondSaturdayOffResolver() {
+    const [policies, globalPolicy] = await Promise.all([
+      this.prisma.attendancePolicy.findMany({
+        where: { key: 'custom.secondSaturdayOff' },
+        select: { companyId: true, value: true },
+      }),
+      this.prisma.attendancePolicy.findFirst({
+        where: { key: 'custom.secondSaturdayOff' },
+        select: { value: true },
+      }),
+    ]);
+    const byCompany = new Map(policies.map((p) => [p.companyId, p.value === 'true']));
+    return (companyId?: string | null) =>
+      byCompany.has(companyId ?? '') ? byCompany.get(companyId ?? '')! : globalPolicy?.value === 'true';
+  }
+
+  /**
+   * Derived display flags for a weekly-off punch. Stored punches are never rewritten;
+   * the raw `status`/`lateMinutes` stay in the DB for audit, but the UI must not show
+   * an off-day punch as a late or half-LOP.
+   */
+  private annotateOffDayLog(log: any, employee: any, secondSatOffFor: (companyId?: string | null) => boolean) {
+    const off = isEmployeeWeeklyOff({
+      date: log.date,
+      workingDaysPerWeek: employee?.workingDaysPerWeek ?? 5,
+      employeeRule: employee?.saturdayOffRule,
+      effectiveFrom: employee?.saturdayOffEffectiveFrom,
+      companySecondSatOff: secondSatOffFor(employee?.companyId),
+    });
+    if (!off) return log;
+
+    return {
+      ...log,
+      isWeeklyOff: true,
+      offDayWorked: Boolean(log.checkIn),
+      lateLop: false,
+      lateStatus: log.checkIn ? null : log.lateStatus,
+      lateMinutes: log.checkIn ? 0 : log.lateMinutes,
+    };
+  }
+
   async checkIn(
     companyId: string,
     employeeId: string,
@@ -294,19 +341,21 @@ export class AttendanceService {
       }
     }
 
-    // Rule 3 — Saturday weekly off marking for 6-day workweek employees. The employee's
-    // own rule (2nd / 4th / none) wins over the company `custom.secondSaturdayOff`
-    // policy once its effective date is reached.
-    let weeklyOff = false;
-    if (ctx) {
-      const weeklyOffInfo = resolveSaturdayWeeklyOff({
-        date: today,
-        workingDaysPerWeek: employee.workingDaysPerWeek,
-        employeeRule: (employee as any).saturdayOffRule,
-        effectiveFrom: (employee as any).saturdayOffEffectiveFrom,
-        companySecondSatOff: ctx.policyMap.get('custom.secondSaturdayOff') === 'true',
-      });
-      weeklyOff = weeklyOffInfo.isOff;
+    // Rule 3 — recurring weekly-off marking. Sunday is off for every sub-7-day
+    // workweek; Saturday follows the employee's effective 2nd/4th-Saturday rule
+    // (or the company fallback). A punch on an off day is attendance evidence,
+    // never a "late" — monthly and payroll calendars already exclude these days.
+    const weeklyOff = isEmployeeWeeklyOff({
+      date: today,
+      workingDaysPerWeek: employee.workingDaysPerWeek,
+      employeeRule: (employee as any).saturdayOffRule,
+      effectiveFrom: (employee as any).saturdayOffEffectiveFrom,
+      companySecondSatOff: policyMap.get('custom.secondSaturdayOff') === 'true',
+    });
+    if (weeklyOff) {
+      status = 'present';
+      lateStatus = null;
+      lateMinutes = 0;
     }
 
     // Prevent duplicate check-in: if a check-in already exists for today, return it.
@@ -522,7 +571,7 @@ export class AttendanceService {
             attendanceLogId: logId,
             action: 'COMP_OFF_CREDIT',
             toValue: `${creditAmount}`,
-            notes: `Weekly-off Saturday work — ${creditAmount} Comp Off day(s) credited`,
+            notes: `Weekly-off work — ${creditAmount} Comp Off day(s) credited`,
           },
         }),
       );
@@ -750,18 +799,24 @@ export class AttendanceService {
 
     const checkOutMissing = Boolean(log?.checkIn && !log?.checkOut);
 
-    // The employee's own Saturday rule (2nd / 4th / none) drives the "Weekly Off" badge;
-    // it falls back to the company policy when no override is set.
-    const todaySaturdayOff = ctx
-      ? resolveSaturdayWeeklyOff({
-          date: now,
-          workingDaysPerWeek: employee.workingDaysPerWeek,
-          employeeRule: employee.saturdayOffRule,
-          effectiveFrom: employee.saturdayOffEffectiveFrom,
-          companySecondSatOff: ctx.policyMap.get('custom.secondSaturdayOff') === 'true',
-        })
-      : { isOff: false, rule: null };
-    const todayWeeklyOffLabel = todaySaturdayOff.isOff ? saturdayOffLabel(todaySaturdayOff.rule) : null;
+    // All recurring weekly offs drive the badge: Sunday (sub-7-day workweeks) and
+    // Saturdays per the employee's effective 2nd/4th-Saturday rule or company fallback.
+    const weeklyOffParams = {
+      date: now,
+      workingDaysPerWeek: employee.workingDaysPerWeek,
+      employeeRule: employee.saturdayOffRule,
+      effectiveFrom: employee.saturdayOffEffectiveFrom,
+      companySecondSatOff: policyMap.get('custom.secondSaturdayOff') === 'true',
+    };
+    const todaySaturdayOff = ctx ? resolveSaturdayWeeklyOff(weeklyOffParams) : { isOff: false, rule: null };
+    const todayIsWeeklyOff = isEmployeeWeeklyOff(weeklyOffParams);
+    const todayWeeklyOffLabel = todayIsWeeklyOff
+      ? todaySaturdayOff.isOff
+        ? saturdayOffLabel(todaySaturdayOff.rule)
+        : now.getDay() === 0
+          ? 'Sunday'
+          : 'Weekly Off'
+      : null;
 
     return {
       date: startOfDay,
@@ -776,7 +831,7 @@ export class AttendanceService {
       requiredMinutes: ctx?.requiredMinutes ?? null,
       graceMinutes: ctx?.graceMins ?? null,
       isFlexible: ctx ? (ctx.shiftType?.isFlexible ?? ctx.policyMap.get('custom.flexiTime') === 'true') : false,
-      isWeeklyOff: Boolean(log?.isWeeklyOff),
+      isWeeklyOff: Boolean(log?.isWeeklyOff) || todayIsWeeklyOff,
       todayIsSecondSaturday: todayWeeklyOffLabel === '2nd Saturday',
       todayWeeklyOffLabel,
       // The employee's Saturday-off setup, for the dashboard's "Week Off" line. `effectiveToday`
@@ -789,8 +844,8 @@ export class AttendanceService {
       },
       workedMinutes,
       remainingMinutes,
-      lateStatus: log?.lateStatus ?? null,
-      lateMinutes: log?.lateMinutes ?? null,
+      lateStatus: todayIsWeeklyOff ? null : log?.lateStatus ?? null,
+      lateMinutes: todayIsWeeklyOff ? 0 : log?.lateMinutes ?? null,
       attendanceStatus: log?.attendanceStatus ?? null,
       checkIn: log?.checkIn ?? null,
       checkOut: log?.checkOut ?? null,
@@ -915,7 +970,8 @@ export class AttendanceService {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
     const employee = await this.prisma.employee.findFirst({ where: groupWide ? { id: employeeId } : { id: employeeId, companyId } });
     if (!employee) throw new NotFoundException('Employee not found');
-    return this.prisma.attendanceLog.findMany({
+
+    const logs = await this.prisma.attendanceLog.findMany({
       where: {
         employeeId,
         ...(from || to ? { date: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) } } : {}),
@@ -927,6 +983,10 @@ export class AttendanceService {
       },
       orderBy: { date: 'desc' },
     });
+    if (logs.length === 0) return logs;
+
+    const secondSatOffFor = await this.secondSaturdayOffResolver();
+    return logs.map((log) => this.annotateOffDayLog(log, employee, secondSatOffFor));
   }
 
   async listForCompany(companyId: string, date?: string, userId?: string) {
@@ -1293,6 +1353,7 @@ export class AttendanceService {
         employee: {
           select: {
             firstName: true, lastName: true, employeeCode: true, companyId: true,
+            workingDaysPerWeek: true, saturdayOffRule: true, saturdayOffEffectiveFrom: true,
             department: { select: { name: true } },
             company: { select: { name: true, displayName: true } },
           },
@@ -1324,6 +1385,30 @@ export class AttendanceService {
     const dk = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+    // Company/global Saturday-off policy for the employee's own override fallback.
+    const [satPolicies, satGlobal] = await Promise.all([
+      this.prisma.attendancePolicy.findMany({
+        where: { key: 'custom.secondSaturdayOff' },
+        select: { companyId: true, value: true },
+      }),
+      this.prisma.attendancePolicy.findFirst({
+        where: { key: 'custom.secondSaturdayOff' },
+        select: { value: true },
+      }),
+    ]);
+    const satByCompany = new Map(satPolicies.map((p) => [p.companyId, p.value === 'true']));
+    const secondSatOffFor = (companyId?: string | null) =>
+      satByCompany.has(companyId ?? '') ? satByCompany.get(companyId ?? '')! : satGlobal?.value === 'true';
+
+    const isOffDayLog = (log: any) =>
+      isEmployeeWeeklyOff({
+        date: log.date,
+        workingDaysPerWeek: log.employee?.workingDaysPerWeek ?? 5,
+        employeeRule: log.employee?.saturdayOffRule,
+        effectiveFrom: log.employee?.saturdayOffEffectiveFrom,
+        companySecondSatOff: secondSatOffFor(log.employee?.companyId),
+      });
+
     // Approved permissions for the month, keyed per employee by local day.
     const approvedPerms = await this.prisma.permissionRequest.findMany({
       where: { date: { gte: new Date(Date.UTC(y, m - 1, 1)), lt: new Date(Date.UTC(y, m, 1)) }, status: 'approved' },
@@ -1344,7 +1429,9 @@ export class AttendanceService {
     const penalizedByEmployee = new Map<string, Set<string>>();
     const byEmployeeIds = new Map<string, { companyId: string | null; keys: string[] }>();
     for (const log of logs) {
-      if (log.status !== 'late') continue;
+      // Weekly offs (Sunday, configured Saturday) are not working days and must
+      // never consume the monthly late allowance or produce a half-LOP flag.
+      if (log.status !== 'late' || isOffDayLog(log)) continue;
       const eid = log.employeeId;
       const k = dk(log.date);
       let entry = byEmployeeIds.get(eid);
@@ -1362,7 +1449,19 @@ export class AttendanceService {
     return logs.map((log) => {
       const k = dk(log.date);
       const out: any = { ...log };
-      if (log.status === 'late' && penalizedByEmployee.get(log.employeeId)?.has(k)) out.lateLop = true;
+      if (isOffDayLog(log)) {
+        // Historical rows keep their stored punches; only the derived display
+        // flags are corrected so an off-day punch is not shown as "Late / Half LOP".
+        out.isWeeklyOff = true;
+        out.offDayWorked = Boolean(log.checkIn);
+        out.lateLop = false;
+        if (log.checkIn) {
+          out.lateStatus = null;
+          out.lateMinutes = 0;
+        }
+      } else if (log.status === 'late' && penalizedByEmployee.get(log.employeeId)?.has(k)) {
+        out.lateLop = true;
+      }
       const perm = permByEmployee.get(log.employeeId)?.get(k);
       if (perm) out.permission = perm;
       return out;
@@ -1667,9 +1766,39 @@ export class AttendanceService {
     const workingDaysPerWeek = employee.workingDaysPerWeek ?? 5;
     const targetCompanyId = employee.companyId || companyId;
 
-    // Group logs by date to avoid double counting multiple check-ins per day
+    // Second-Saturday-off policy (mirrors monthlyWorkdaySummaries): when a 6-day company
+    // has the policy enabled, the 2nd Saturday of the month is not a working day.
+    // Resolved before counting so an off-day punch can never become a monthly "late".
+    const secondSatPolicies = await this.prisma.attendancePolicy.findMany({
+      where: {
+        companyId: targetCompanyId,
+        key: 'custom.secondSaturdayOff',
+      },
+      select: { value: true },
+    });
+    const secondSatOff =
+      secondSatPolicies.length > 0
+        ? secondSatPolicies[0].value === 'true'
+        : (await this.prisma.attendancePolicy.findFirst({
+            where: { key: 'custom.secondSaturdayOff' },
+            select: { value: true },
+          }))?.value === 'true';
+
+    const isOffDay = (date: Date) =>
+      isEmployeeWeeklyOff({
+        date,
+        workingDaysPerWeek,
+        employeeRule: employee.saturdayOffRule,
+        effectiveFrom: employee.saturdayOffEffectiveFrom,
+        companySecondSatOff: secondSatOff,
+      });
+    const workingLogs = logs.filter((log) => !isOffDay(log.date));
+
+    // Group logs by date to avoid double counting multiple check-ins per day.
+    // Non-working-day punches stay in the returned `logs` for the day view, but
+    // they are excluded from present/late/late-LOP counts.
     const uniqueDays = new Map<number, any>();
-    for (const log of logs) {
+    for (const log of workingLogs) {
       const time = log.date.getTime();
       if (!uniqueDays.has(time)) {
         uniqueDays.set(time, log);
@@ -1706,23 +1835,6 @@ export class AttendanceService {
     });
 
     const daysInMonth = new Date(year, month, 0).getDate();
-
-    // Second-Saturday-off policy (mirrors monthlyWorkdaySummaries): when a 6-day company
-    // has the policy enabled, the 2nd Saturday of the month is not a working day.
-    const secondSatPolicies = await this.prisma.attendancePolicy.findMany({
-      where: {
-        companyId: targetCompanyId,
-        key: 'custom.secondSaturdayOff',
-      },
-      select: { value: true },
-    });
-    const secondSatOff =
-      secondSatPolicies.length > 0
-        ? secondSatPolicies[0].value === 'true'
-        : (await this.prisma.attendancePolicy.findFirst({
-            where: { key: 'custom.secondSaturdayOff' },
-            select: { value: true },
-          }))?.value === 'true';
 
     // Monthly late allowance (default 6): extra lates become half-day LOP days.
     const maxLatesPolicies = await this.prisma.attendancePolicy.findMany({
@@ -1851,7 +1963,19 @@ export class AttendanceService {
     }
     for (const log of logs) {
       const k = dk(log.date);
-      if (log.status === 'late' && latePenalty.penalizedKeys.has(k)) (log as any).lateLop = true;
+      if (isOffDay(log.date)) {
+        // Weekly-off punches remain in the day view as evidence. They are never a
+        // penalised late, even for historical rows written before this fix.
+        (log as any).isWeeklyOff = true;
+        (log as any).offDayWorked = Boolean(log.checkIn);
+        (log as any).lateLop = false;
+        if (log.checkIn) {
+          (log as any).lateStatus = null;
+          (log as any).lateMinutes = 0;
+        }
+      } else if (log.status === 'late' && latePenalty.penalizedKeys.has(k)) {
+        (log as any).lateLop = true;
+      }
       const perm = permByDay.get(k);
       if (perm) (log as any).permission = perm;
     }

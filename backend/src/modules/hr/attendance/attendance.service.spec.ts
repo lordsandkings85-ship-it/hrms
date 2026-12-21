@@ -505,6 +505,47 @@ describe('AttendanceService.monthlyWorkdaySummaries', () => {
     expect(permLog?.permission).toMatchObject({ fromTime: '10:30', toTime: '11:30', minutes: 60 });
   });
 
+  it('getMonthlySummary excludes Sunday punches from late counts and late-LOP flags', async () => {
+    // 6 working-day lates + one Sunday punch. The Sunday must not consume the
+    // allowance or produce "Late / Half LOP", even though its stored status is late.
+    const sunday = new Date(2026, 8, 6);
+    const logs: any[] = [
+      {
+        id: 'late-sun', employeeId: 'e-1', date: sunday, status: 'late',
+        checkIn: new Date(2026, 8, 6, 18, 49), checkOut: new Date(2026, 8, 6, 22, 41),
+        lateStatus: 'late', lateMinutes: 499, attendanceStatus: 'OFF_DAY_OR_INCOMPLETE',
+        extraMinutes: 0, overtimeMinutes: 0,
+      },
+      ...[7, 8, 9, 11, 14, 15].map((d) => ({
+        id: `late-${d}`, employeeId: 'e-1', date: new Date(2026, 8, d), status: 'late',
+        checkIn: null, checkOut: null, attendanceStatus: null, extraMinutes: 0, overtimeMinutes: 0,
+      })),
+    ];
+    const prisma: any = {
+      employee: {
+        findFirst: jest.fn(async () => ({
+          workingDaysPerWeek: 6, saturdayOffRule: 'FOURTH', saturdayOffEffectiveFrom: null, companyId: 'c-1',
+        })),
+      },
+      attendanceLog: { findMany: jest.fn(async () => logs) },
+      permissionRequest: { findMany: jest.fn(async () => []) },
+      holiday: { findMany: jest.fn(async () => []) },
+      attendancePolicy: {
+        findFirst: jest.fn(async () => null),
+        findMany: jest.fn(async () => []),
+      },
+    };
+    const service = new AttendanceService(prisma as any, notifications as any);
+    const summary = await service.getMonthlySummary('c-1', 'e-1', 2026, 9);
+    expect(summary.late).toBe(6);
+    expect(summary.lateLop).toBe(0);
+    const sundayLog: any = summary.logs.find((l: any) => l.id === 'late-sun');
+    expect(sundayLog.offDayWorked).toBe(true);
+    expect(sundayLog.isWeeklyOff).toBe(true);
+    expect(sundayLog.lateLop).toBe(false);
+    expect(sundayLog.lateMinutes).toBe(0);
+  });
+
   // Sept 2026: Sundays 6/13/20/27, Saturdays 5/12/19/26 (12th is the 2nd Saturday).
   describe('day classification', () => {
     const buildSummaries = async (opts: {

@@ -61,7 +61,10 @@ export default function MyViewAttendancePage() {
       if (!acc[dateStr]) {
         let title = 'Present';
         let color = '#10b981'; // Green
-        if (row.status === 'late') {
+        if (row.offDayWorked) {
+          title = 'Weekly Off Worked';
+          color = '#10b981';
+        } else if (row.status === 'late') {
           title = 'Late';
           color = '#f59e0b'; // Amber
           if (row.lateLop) title = 'Late / Half LOP';
@@ -257,7 +260,13 @@ export default function MyViewAttendancePage() {
                       </span>
                     ) : (
                       <span className="text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full border bg-green-500/10 text-green-400 border-green-500/20">
-                        {row.permission ? 'Present / Permission' : row.status === 'late' ? (row.lateLop ? 'Late / Half LOP' : 'Late') : 'Regular'}
+                        {row.offDayWorked
+                          ? 'Weekly Off Worked'
+                          : row.permission
+                            ? 'Present / Permission'
+                            : row.status === 'late'
+                              ? (row.lateLop ? 'Late / Half LOP' : 'Late')
+                              : 'Regular'}
                       </span>
                     )}
                   </div>

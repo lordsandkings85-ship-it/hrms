@@ -145,7 +145,8 @@ export const dayDetailRow = (log: any, permissions: DayPermission[] = []) => {
   let label = STATUS_LABEL[log.status] || log.status || '';
   // An approved permission marks the whole day present; a late beyond the monthly
   // allowance is a half-day LOP but still a worked/late day.
-  if (log.permission) label = 'Present / Permission';
+  if (log.offDayWorked) label = 'Weekly Off Worked';
+  else if (log.permission) label = 'Present / Permission';
   else if (log.status === 'late' && log.lateLop) label = 'Late / Half LOP';
   return {
     date: key,

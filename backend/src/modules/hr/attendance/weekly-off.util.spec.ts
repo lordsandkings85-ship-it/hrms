@@ -3,6 +3,7 @@ import {
   resolveSaturdayOffRule,
   resolveSaturdayWeeklyOff,
   isSaturdayOff,
+  isEmployeeWeeklyOff,
   saturdayOffLabel,
 } from './weekly-off.util';
 
@@ -82,6 +83,56 @@ describe('weekly-off.util', () => {
       expect(resolveSaturdayWeeklyOff({ ...base, workingDaysPerWeek: 6 }).isOff).toBe(true);
       expect(resolveSaturdayWeeklyOff({ ...base, workingDaysPerWeek: 5 }).isOff).toBe(false);
       expect(resolveSaturdayWeeklyOff({ ...base, workingDaysPerWeek: 7 }).isOff).toBe(false);
+    });
+  });
+
+  describe('isEmployeeWeeklyOff', () => {
+    it('treats Sunday as off for every workweek shorter than 7 days', () => {
+      const sunday = new Date(2026, 11, 20); // 20 Dec 2026
+      expect(isEmployeeWeeklyOff({ date: sunday, workingDaysPerWeek: 6 })).toBe(true);
+      expect(isEmployeeWeeklyOff({ date: sunday, workingDaysPerWeek: 5 })).toBe(true);
+      expect(isEmployeeWeeklyOff({ date: sunday, workingDaysPerWeek: 7 })).toBe(false);
+      expect(isEmployeeWeeklyOff({ date: sunday })).toBe(true); // defaults to 5-day week
+    });
+
+    it('treats Saturday as off for 5-day weeks and only on the effective rule for 6-day weeks', () => {
+      expect(isEmployeeWeeklyOff({ date: secondSat, workingDaysPerWeek: 5 })).toBe(true);
+      expect(
+        isEmployeeWeeklyOff({
+          date: new Date(2026, 11, 26), // 4th Saturday, employee FOURTH
+          workingDaysPerWeek: 6,
+          employeeRule: 'FOURTH',
+          effectiveFrom: new Date('2026-11-01T00:00:00.000Z'),
+          companySecondSatOff: true,
+        }),
+      ).toBe(true);
+      // Before the override's effective date the company SECOND rule still applies.
+      expect(
+        isEmployeeWeeklyOff({
+          date: secondSat,
+          workingDaysPerWeek: 6,
+          employeeRule: 'FOURTH',
+          effectiveFrom: new Date('2026-11-01T00:00:00.000Z'),
+          companySecondSatOff: true,
+        }),
+      ).toBe(true);
+      // On/after the effective date a non-matching Saturday is a working day.
+      expect(
+        isEmployeeWeeklyOff({
+          date: new Date(2026, 10, 7),
+          workingDaysPerWeek: 6,
+          employeeRule: 'FOURTH',
+          effectiveFrom: new Date('2026-11-01T00:00:00.000Z'),
+          companySecondSatOff: true,
+        }),
+      ).toBe(false);
+      expect(
+        isEmployeeWeeklyOff({ date: secondSat, workingDaysPerWeek: 7, companySecondSatOff: true }),
+      ).toBe(false);
+    });
+
+    it('never treats an ordinary weekday as a weekly off', () => {
+      expect(isEmployeeWeeklyOff({ date: new Date(2026, 11, 21), workingDaysPerWeek: 6 })).toBe(false);
     });
   });
 

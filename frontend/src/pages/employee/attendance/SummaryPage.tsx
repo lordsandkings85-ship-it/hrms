@@ -90,6 +90,9 @@ function AdminSummary() {
   // Late/half_day take priority over present for the same day.
   const uniqueByDay = new Map<string, any>();
   for (const log of filtered) {
+    // Weekly-off punches are attendance evidence, not working-day attendance.
+    // The backend annotates them from the employee's workweek + Saturday rule.
+    if (log.offDayWorked || log.isWeeklyOff) continue;
     const d = new Date(log.date);
     const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     // If it's a holiday and log is absent with no punch, skip it
@@ -383,14 +386,22 @@ function AdminSummary() {
         on_leave: 'bg-indigo-500/10 text-indigo-500 border-indigo-500/20',
         paid_holiday: 'bg-purple-500/10 text-purple-500 border-purple-500/20',
       };
-      const label = row.permission
-        ? 'Present / Permission'
-        : row.status === 'late' && row.lateLop
-          ? 'Late / Half LOP'
-          : row.status === 'paid_holiday'
-            ? 'Paid Holiday'
-            : (row.status || '').replace('_', ' ');
-      const tone = row.permission ? map.present : row.status === 'late' && row.lateLop ? map.late : (map[row.status] || '');
+      const label = row.offDayWorked
+        ? 'Weekly Off Worked'
+        : row.permission
+          ? 'Present / Permission'
+          : row.status === 'late' && row.lateLop
+            ? 'Late / Half LOP'
+            : row.status === 'paid_holiday'
+              ? 'Paid Holiday'
+              : (row.status || '').replace('_', ' ');
+      const tone = row.offDayWorked
+        ? map.present
+        : row.permission
+          ? map.present
+          : row.status === 'late' && row.lateLop
+            ? map.late
+            : (map[row.status] || '');
       return <span className={`text-[10px] px-2 py-0.5 rounded-md border font-bold uppercase tracking-wider ${tone}`}>{label}{row.holiday && row.status === 'paid_holiday' ? ` · ${row.holiday}` : ''}</span>;
     }},
   ];
@@ -725,14 +736,22 @@ function EmployeeSummary() {
                     on_leave: 'bg-indigo-500/10 text-indigo-500 border-indigo-500/20',
                     paid_holiday: 'bg-purple-500/10 text-purple-500 border-purple-500/20',
                   };
-                  const label = row.permission
-                    ? 'Present / Permission'
-                    : row.status === 'late' && row.lateLop
-                      ? 'Late / Half LOP'
-                      : row.status === 'paid_holiday'
-                        ? 'Paid Holiday'
-                        : (row.status || '').replace('_', ' ');
-                  const tone = row.permission ? map.present : row.status === 'late' && row.lateLop ? map.late : (map[row.status] || '');
+                  const label = row.offDayWorked
+                    ? 'Weekly Off Worked'
+                    : row.permission
+                      ? 'Present / Permission'
+                      : row.status === 'late' && row.lateLop
+                        ? 'Late / Half LOP'
+                        : row.status === 'paid_holiday'
+                          ? 'Paid Holiday'
+                          : (row.status || '').replace('_', ' ');
+                  const tone = row.offDayWorked
+                    ? map.present
+                    : row.permission
+                      ? map.present
+                      : row.status === 'late' && row.lateLop
+                        ? map.late
+                        : (map[row.status] || '');
                   return <span className={`text-[10px] px-2 py-0.5 rounded-md border font-bold uppercase tracking-wider ${tone}`}>{label}{row.holiday && row.status === 'paid_holiday' ? ` · ${row.holiday}` : ''}</span>;
                 }},
               ]}

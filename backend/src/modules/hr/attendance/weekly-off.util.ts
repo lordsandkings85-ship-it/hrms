@@ -102,6 +102,33 @@ export function resolveSaturdayWeeklyOff(params: {
   return { isOff: isSaturdayOff(params.date, rule), rule };
 }
 
+/**
+ * True for any recurring weekly off, not just Saturdays:
+ *   - Sunday is off for every employee with fewer than 7 working days.
+ *   - Saturday is off for 5-day workweeks, and for 6-day workweeks only on the
+ *     employee's effective second/fourth-Saturday rule.
+ *   - A 7-day workweek has no recurring weekly off.
+ *
+ * Holidays are deliberately not included here: they remain paid working days.
+ */
+export function isEmployeeWeeklyOff(params: {
+  date: Date;
+  workingDaysPerWeek?: number | null;
+  employeeRule?: string | null;
+  effectiveFrom?: Date | string | null;
+  companySecondSatOff?: boolean | null;
+}): boolean {
+  const workingDays = params.workingDaysPerWeek ?? 5;
+  if (workingDays >= 7) return false;
+
+  const day = params.date.getDay();
+  if (day === 0) return true;
+  if (day !== 6) return false;
+  if (workingDays === 5) return true;
+
+  return resolveSaturdayWeeklyOff(params).isOff;
+}
+
 /** Human label for badges/audit copy. */
 export function saturdayOffLabel(rule: SaturdayOffRule | null): string | null {
   if (rule === 'SECOND') return '2nd Saturday';
