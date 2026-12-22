@@ -242,7 +242,7 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
     expect(confRes.status).toBe(200);
     expect(confHtml).toContain('Request Approved');
 
-    // 2b. Verify untrusted foreign Origin is still blocked
+    // 2b. Verify untrusted foreign Origin does not receive Access-Control-Allow-Origin
     const evilRes = await fetch(`${baseUrl}/email-integration/request-actions/confirm`, {
       method: 'POST',
       headers: {
@@ -251,7 +251,8 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
       },
       body: 'token=sample-test-preview&note=bad',
     });
-    expect(evilRes.status).toBe(500);
+    expect(evilRes.headers.get('access-control-allow-origin')).toBeNull();
+    expect(evilRes.status).toBe(400);
 
     // 3. Re-opening GET /review shows ALREADY_PROCESSED (200)
     const revAfterRes = await fetch(
@@ -279,15 +280,17 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
     const rejBody = new URLSearchParams();
     rejBody.set('token', rawReject);
     rejBody.set('note', 'Coverage unavailable on that date');
+    // Simulate privacy mode / sandboxed webview sending Origin: null on form POST
     const confRej = await fetch(`${baseUrl}/email-integration/request-actions/confirm`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        Origin: selfOrigin,
+        Origin: 'null',
       },
       body: rejBody.toString(),
     });
     expect(confRej.status).toBe(200);
+    expect(confRej.headers.get('access-control-allow-origin')).toBeNull();
     expect(await confRej.text()).toContain('Request Rejected');
 
     expect(

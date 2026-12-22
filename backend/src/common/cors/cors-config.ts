@@ -101,7 +101,10 @@ export function buildCorsOptionsDelegate(): CorsOptionsDelegate<Request> {
       return callback(null, { ...CORS_BASE_OPTIONS, origin: true });
     }
 
-    return callback(new Error(`CORS blocked: ${requestOrigin}`), {
+    // Return origin: false instead of an Error so browsers block cross-origin
+    // reads without turning form-POST submissions (e.g. Origin: null in webviews)
+    // into unhandled HTTP 500 JSON responses.
+    return callback(null, {
       ...CORS_BASE_OPTIONS,
       origin: false,
     });
