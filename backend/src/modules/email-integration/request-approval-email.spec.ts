@@ -295,4 +295,67 @@ describe('RequestApprovalEmailService & Templates', () => {
     expect(replay.alreadyProcessed).toBe(true);
     expect(rejectMock).not.toHaveBeenCalled();
   });
+
+  it('sends [TEST] Leave email strictly to hello@lordsandkingsagro.com with zero CC recipients', async () => {
+    const sendMessageMock = jest.fn().mockResolvedValue({
+      providerMessageId: 'test-leave-msg-1',
+      deliveryStage: 'SENT',
+    });
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue({ isSuperAdmin: false, role: { isSystem: false, name: 'Admin' } }),
+      },
+      employeeEmailConnection: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'conn-1',
+          companyId: 'co-1',
+          employeeId: 'emp-1',
+          provider: 'GMAIL',
+          normalizedEmail: 'lak1807@gmail.com',
+          status: 'CONNECTED',
+          employee: {
+            id: 'emp-1',
+            companyId: 'co-1',
+            firstName: 'SathishKumar',
+            lastName: 'S',
+            employeeCode: 'LAK1807',
+            department: { name: 'Engineering' },
+            company: { name: 'Lords & Kings', displayName: 'Lords & Kings Group' },
+          },
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      emailAuditLog: {
+        create: jest.fn().mockResolvedValue({}),
+      },
+      $transaction: jest.fn().mockImplementation(async (ops: any[]) => Promise.all(ops)),
+    };
+    const connections: any = {
+      getValidAccessToken: jest.fn().mockResolvedValue({
+        accessToken: 'tok',
+        email: 'lak1807@gmail.com',
+        provider: 'GMAIL',
+      }),
+      getAdapter: jest.fn().mockReturnValue({ sendMessage: sendMessageMock }),
+    };
+
+    const svc = new RequestApprovalEmailService(
+      prisma,
+      connections,
+      new TokenCryptoService(),
+      new ApprovalActionRegistryService(),
+    );
+
+    const out = await svc.sendTestLeaveEmail({
+      companyId: 'co-1',
+      actorUserId: 'admin-1',
+    });
+
+    expect(out.ok).toBe(true);
+    expect(out.to).toEqual(['hello@lordsandkingsagro.com']);
+    expect(out.cc).toEqual([]);
+    expect(sendMessageMock).toHaveBeenCalledTimes(1);
+    expect(sendMessageMock.mock.calls[0][0].to).toEqual(['hello@lordsandkingsagro.com']);
+    expect(sendMessageMock.mock.calls[0][0].cc).toEqual([]);
+  });
 });

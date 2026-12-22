@@ -1612,6 +1612,11 @@ export const adminEmailIntegrationApi = {
   },
   retryRequestDispatch: (id: string) =>
     api<any>(`/admin/email-integration/request-dispatches/${id}/retry`, { method: 'POST' }),
+  sendTestLeaveEmail: (employeeId?: string) =>
+    api<any>('/admin/email-integration/test-leave-email', {
+      method: 'POST',
+      body: JSON.stringify(employeeId ? { employeeId } : {}),
+    }),
 };
 
 

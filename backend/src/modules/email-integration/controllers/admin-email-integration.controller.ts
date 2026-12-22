@@ -251,4 +251,17 @@ export class AdminEmailIntegrationController {
   retryRequestDispatch(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.requestApprovals.retryDispatch(id, user.companyId, user.userId);
   }
+
+  @Post('test-leave-email')
+  @Permissions({ module: 'settings', action: 'edit' })
+  sendTestLeaveEmail(
+    @CurrentUser() user: AuthUser,
+    @Body() body?: { employeeId?: string },
+  ) {
+    return this.requestApprovals.sendTestLeaveEmail({
+      companyId: user.companyId,
+      actorUserId: user.userId,
+      employeeId: body?.employeeId,
+    });
+  }
 }

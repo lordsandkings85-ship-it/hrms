@@ -173,6 +173,16 @@ export default function AdminEmailIntegrationPage() {
     onError: (e: any) => toastError(e?.message || 'Retry failed'),
   });
 
+  const testLeaveMailMut = useMutation({
+    mutationFn: (employeeId?: string) => adminEmailIntegrationApi.sendTestLeaveEmail(employeeId),
+    onSuccess: (res: any) => {
+      toastSuccess(
+        `Test Leave email sent from ${res.from} to ${res.to?.join(', ')} (No CC).`,
+      );
+    },
+    onError: (e: any) => toastError(e?.message || 'Failed to send test Leave mail'),
+  });
+
   if (isLoading) {
     return (
       <div className="p-8 flex items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
@@ -205,15 +215,27 @@ export default function AdminEmailIntegrationPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => saveMut.mutate()}
-            disabled={saveMut.isPending}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
-          >
-            {saveMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            Save Policy
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => testLeaveMailMut.mutate(undefined)}
+              disabled={testLeaveMailMut.isPending}
+              title="Send a [TEST] Leave email strictly to hello@lordsandkingsagro.com with zero CC recipients"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-500/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-xs font-bold disabled:opacity-60 cursor-pointer"
+            >
+              {testLeaveMailMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
+              Test Leave Mail (No CC)
+            </button>
+            <button
+              type="button"
+              onClick={() => saveMut.mutate()}
+              disabled={saveMut.isPending}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+            >
+              {saveMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              Save Policy
+            </button>
+          </div>
         </div>
 
         {/* Provider Readiness */}
@@ -349,7 +371,7 @@ export default function AdminEmailIntegrationPage() {
           </label>
           <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
             <input type="checkbox" checked={testMode} onChange={(e) => setTestMode(e.target.checked)} />
-            <span>Enable company Test Mode</span>
+            <span>Enable Test Mode (send only to To address — suppress all CCs)</span>
           </label>
         </div>
 
@@ -573,7 +595,17 @@ export default function AdminEmailIntegrationPage() {
                     <td className="py-2.5 pr-3 font-mono">{c.normalizedEmail || '—'}</td>
                     <td className="py-2.5 pr-3 font-bold">{c.status}</td>
                     <td className="py-2.5 pr-3 text-rose-400 max-w-[240px] truncate">{c.lastErrorMessage || '—'}</td>
-                    <td className="py-2.5 text-right">
+                    <td className="py-2.5 text-right space-x-2">
+                      {c.status === 'CONNECTED' && (
+                        <button
+                          type="button"
+                          onClick={() => testLeaveMailMut.mutate(c.employeeId)}
+                          disabled={testLeaveMailMut.isPending}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 font-bold cursor-pointer"
+                        >
+                          <Mail size={11} /> Test Leave Mail
+                        </button>
+                      )}
                       {c.status !== 'DISCONNECTED' && c.status !== 'NOT_CONNECTED' && (
                         <button
                           type="button"

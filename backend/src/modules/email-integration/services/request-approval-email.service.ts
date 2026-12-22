@@ -842,4 +842,140 @@ export class RequestApprovalEmailService implements OnModuleDestroy {
     });
     return this.processDispatchJob(job.id);
   }
+
+  /**
+   * Sends a standalone [TEST] Leave Request email strictly to hello@lordsandkingsagro.com
+   * with ZERO CC recipients and without creating any LeaveRequest record.
+   */
+  async sendTestLeaveEmail(params: {
+    companyId: string;
+    actorUserId: string;
+    employeeId?: string;
+  }) {
+    const groupWide = await isGroupWideUser(this.prisma, params.actorUserId);
+    const conn = params.employeeId
+      ? await this.prisma.employeeEmailConnection.findFirst({
+          where: groupWide
+            ? { employeeId: params.employeeId, status: 'CONNECTED' }
+            : { employeeId: params.employeeId, companyId: params.companyId, status: 'CONNECTED' },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        })
+      : await this.prisma.employeeEmailConnection.findFirst({
+          where: groupWide
+            ? { status: 'CONNECTED' }
+            : { companyId: params.companyId, status: 'CONNECTED' },
+          orderBy: { connectedAt: 'desc' },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        });
+
+    if (!conn || !conn.employee || !conn.normalizedEmail) {
+      throw new BadRequestException('No CONNECTED employee mailbox found to send the test mail from.');
+    }
+
+    const { accessToken, email, provider } = await this.connections.getValidAccessToken(conn.id);
+    const emp = conn.employee;
+    const empName = `${emp.firstName ?? ''} ${emp.lastName ?? ''}`.trim() || 'Employee';
+    const companyName = emp.company?.displayName || emp.company?.name || 'Lords & Kings Group';
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const baseUrl = deriveBackendBaseUrl();
+    const previewUrl = `${baseUrl}/api/v1/email-integration/request-actions/review?token=sample-test-preview`;
+
+    const rendered = renderRequestApprovalEmail(
+      {
+        requestType: 'LEAVE',
+        requestId: `test-leave-${Date.now()}`,
+        title: `[TEST] Casual Leave Request (${todayStr})`,
+        summaryLine: `[TEST] Casual Leave (${todayStr})`,
+        employeeName: empName,
+        employeeCode: emp.employeeCode,
+        department: emp.department?.name || null,
+        companyName,
+        submittedAtIso: new Date().toISOString(),
+        details: [
+          { label: 'Leave Type', value: 'Casual Leave (Paid) — TEST MAIL' },
+          { label: 'Dates', value: todayStr },
+          { label: 'Half Day', value: 'No' },
+          { label: 'CC Suppression', value: 'Test Only (Sent strictly to primary recipient, No CC)' },
+        ],
+        reason:
+          'Test Leave Request email sent strictly to hello@lordsandkingsagro.com without CC recipients (no leave record was created).',
+      },
+      {
+        authenticatedSender: email,
+        approveUrl: previewUrl,
+        rejectUrl: previewUrl,
+        primaryToEmail: FIXED_PRIMARY_TO_EMAIL,
+      },
+    );
+
+    const adapter = this.connections.getAdapter(provider);
+    const sendRes = await adapter.sendMessage({
+      accessToken,
+      authenticatedFrom: email,
+      fromDisplayName: empName,
+      to: [FIXED_PRIMARY_TO_EMAIL],
+      cc: [],
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+    });
+
+    await this.prisma.$transaction([
+      this.prisma.employeeEmailConnection.update({
+        where: { id: conn.id },
+        data: { lastUsedAt: new Date() },
+      }),
+      this.prisma.emailAuditLog.create({
+        data: {
+          actorId: params.actorUserId,
+          companyId: conn.companyId,
+          employeeId: emp.id,
+          action: 'REQUEST_APPROVAL_TEST_EMAIL_SENT',
+          metadata: {
+            requestType: 'LEAVE',
+            from: email,
+            to: [FIXED_PRIMARY_TO_EMAIL],
+            cc: [],
+            provider,
+            providerMessageId: sendRes.providerMessageId,
+          },
+        },
+      }),
+    ]);
+
+    return {
+      ok: true,
+      from: email,
+      to: [FIXED_PRIMARY_TO_EMAIL],
+      cc: [],
+      provider,
+      deliveryStage: sendRes.deliveryStage,
+      providerMessageId: sendRes.providerMessageId,
+      subject: rendered.subject,
+    };
+  }
 }

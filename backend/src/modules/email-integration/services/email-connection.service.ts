@@ -1033,8 +1033,10 @@ export class EmailConnectionService {
         ? [normalizeEmail(bundle.settings.testRecipientOverride)]
         : [FIXED_PRIMARY_TO_EMAIL];
 
-    const cc =
-      bundle.settings.employeeCanEditCc && empSettings && !empSettings.useCompanyDefaults
+    // Never send emails to CC recipients when company Test Mode is enabled.
+    const cc = bundle.settings.testMode
+      ? []
+      : bundle.settings.employeeCanEditCc && empSettings && !empSettings.useCompanyDefaults
         ? empRows.map((r) => r.email)
         : bundle.defaultCc;
 
