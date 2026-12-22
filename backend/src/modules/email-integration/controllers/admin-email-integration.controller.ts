@@ -16,6 +16,7 @@ import { EmailDeliveryQueueService } from '../services/email-delivery-queue.serv
 import { RequestApprovalEmailService } from '../services/request-approval-email.service';
 import {
   AdminDisconnectDto,
+  AdminTestLeaveEmailDto,
   UpdateCompanyEmailSettingsDto,
   UpdateOAuthAppCredentialsDto,
 } from '../dto/email-integration.dto';
@@ -256,7 +257,7 @@ export class AdminEmailIntegrationController {
   @Permissions({ module: 'settings', action: 'edit' })
   sendTestLeaveEmail(
     @CurrentUser() user: AuthUser,
-    @Body() body?: { employeeId?: string },
+    @Body() body?: AdminTestLeaveEmailDto,
   ) {
     return this.requestApprovals.sendTestLeaveEmail({
       companyId: user.companyId,

@@ -7,7 +7,7 @@ import { EmailConnectionService } from '../services/email-connection.service';
 import { ResendOtpService } from '../services/resend-otp.service';
 import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
 import { RequestApprovalEmailService } from '../services/request-approval-email.service';
-import { RequestOtpDto, UpdateEmployeeCcDto, VerifyOtpDto } from '../dto/email-integration.dto';
+import { RequestOtpDto, TestEmailDto, UpdateEmployeeCcDto, VerifyOtpDto } from '../dto/email-integration.dto';
 import { deriveBackendCallbackUri, MailboxProvider } from '../email-integration.config';
 
 function clientIp(req: Request): string | undefined {
@@ -193,7 +193,7 @@ export class EmailIntegrationController {
   @Post('test')
   async sendTest(
     @CurrentUser() user: AuthUser,
-    @Body() body?: { kind?: 'report' | 'leave' | 'both' },
+    @Body() body?: TestEmailDto,
   ) {
     const kind = body?.kind || 'both';
     if (kind === 'leave') {

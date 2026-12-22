@@ -146,3 +146,33 @@ export class UpdateOAuthAppCredentialsDto {
   @IsBoolean()
   applyToAllCompanies?: boolean;
 }
+
+export class TestEmailDto {
+  @IsOptional()
+  @IsIn(['report', 'leave', 'both'])
+  kind?: 'report' | 'leave' | 'both';
+}
+
+export class AdminTestLeaveEmailDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  employeeId?: string;
+}
+
+export class ConfirmRequestActionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  token?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}

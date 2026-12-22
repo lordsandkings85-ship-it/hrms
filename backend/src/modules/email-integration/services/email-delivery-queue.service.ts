@@ -305,7 +305,19 @@ export class EmailDeliveryQueueService implements OnModuleDestroy {
       throw new BadRequestException('Please connect your Gmail or Outlook mailbox first.');
     }
 
-    const { accessToken, email, provider } = await this.connections.getValidAccessToken(conn.id);
+    let accessToken: string;
+    let email: string;
+    let provider: 'GMAIL' | 'MICROSOFT';
+    try {
+      const tokenBundle = await this.connections.getValidAccessToken(conn.id);
+      accessToken = tokenBundle.accessToken;
+      email = tokenBundle.email;
+      provider = tokenBundle.provider;
+    } catch (err: any) {
+      throw new BadRequestException(
+        err?.message || 'Unable to refresh mailbox OAuth token. Please reconnect Gmail or Outlook.',
+      );
+    }
     const snapshot = this.snapshots.buildSyntheticTestSnapshot(ctx.employee);
     const rendered = renderDailyReportEmail(snapshot, {
       authenticatedSender: email,

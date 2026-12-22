@@ -66,7 +66,12 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
           where: { id: dispatchId },
         });
         if (!dispatch) return null;
-        const snap = (dispatch.payloadSnapshot || {}) as unknown as RequestApprovalEmailPayload & {
+        const rawSnap = dispatch.payloadSnapshot;
+        const parsedSnap =
+          typeof rawSnap === 'string'
+            ? (JSON.parse(rawSnap) as Record<string, any>)
+            : ((rawSnap || {}) as Record<string, any>);
+        const snap = parsedSnap as unknown as RequestApprovalEmailPayload & {
           testDecisionStatus?: string;
         };
         return {
@@ -90,7 +95,11 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
           where: { id: dispatchId },
         });
         if (!dispatch) return null;
-        const snap = (dispatch.payloadSnapshot || {}) as Record<string, any>;
+        const rawSnap = dispatch.payloadSnapshot;
+        const snap =
+          typeof rawSnap === 'string'
+            ? (JSON.parse(rawSnap) as Record<string, any>)
+            : ((rawSnap || {}) as Record<string, any>);
         await this.prisma.approvalEmailDispatch.update({
           where: { id: dispatchId },
           data: {
@@ -107,7 +116,11 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
           where: { id: dispatchId },
         });
         if (!dispatch) return null;
-        const snap = (dispatch.payloadSnapshot || {}) as Record<string, any>;
+        const rawSnap = dispatch.payloadSnapshot;
+        const snap =
+          typeof rawSnap === 'string'
+            ? (JSON.parse(rawSnap) as Record<string, any>)
+            : ((rawSnap || {}) as Record<string, any>);
         await this.prisma.approvalEmailDispatch.update({
           where: { id: dispatchId },
           data: {
@@ -753,11 +766,27 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       };
     }
 
-    const approverId = await this.resolveApproverUserId(
-      token.companyId,
-      token.recipientEmail,
-      token.employeeId,
-    );
+    let approverId: string;
+    try {
+      approverId = await this.resolveApproverUserId(
+        token.companyId,
+        token.recipientEmail,
+        token.employeeId,
+      );
+    } catch (err: any) {
+      await this.prisma.emailApprovalToken.update({
+        where: { id: token.id },
+        data: { consumedAt: null },
+      });
+      return {
+        ok: false,
+        action,
+        requestType: reqType,
+        summary,
+        message: err?.message || 'Unable to resolve an authorized approver account.',
+        frontendUrl,
+      };
+    }
 
     try {
       if (action === 'APPROVE') {
@@ -969,7 +998,19 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       throw new BadRequestException('No CONNECTED employee mailbox found to send the test mail from.');
     }
 
-    const { accessToken, email, provider } = await this.connections.getValidAccessToken(conn.id);
+    let accessToken: string;
+    let email: string;
+    let provider: 'GMAIL' | 'MICROSOFT';
+    try {
+      const tokenBundle = await this.connections.getValidAccessToken(conn.id);
+      accessToken = tokenBundle.accessToken;
+      email = tokenBundle.email;
+      provider = tokenBundle.provider;
+    } catch (err: any) {
+      throw new BadRequestException(
+        err?.message || 'Unable to acquire a valid OAuth token for this mailbox. Please reconnect.',
+      );
+    }
     const emp = conn.employee;
     const empName = `${emp.firstName ?? ''} ${emp.lastName ?? ''}`.trim() || 'Employee';
     const companyName = emp.company?.displayName || emp.company?.name || 'Lords & Kings Group';
@@ -1069,61 +1110,75 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       primaryToEmail: FIXED_PRIMARY_TO_EMAIL,
     });
 
-    const adapter = this.connections.getAdapter(provider);
-    const sendRes = await adapter.sendMessage({
-      accessToken,
-      authenticatedFrom: email,
-      fromDisplayName: empName,
-      to: [FIXED_PRIMARY_TO_EMAIL],
-      cc: [],
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-    });
+    try {
+      const adapter = this.connections.getAdapter(provider);
+      const sendRes = await adapter.sendMessage({
+        accessToken,
+        authenticatedFrom: email,
+        fromDisplayName: empName,
+        to: [FIXED_PRIMARY_TO_EMAIL],
+        cc: [],
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
 
-    const sentNow = new Date();
-    await this.prisma.$transaction([
-      this.prisma.approvalEmailDispatch.update({
+      const sentNow = new Date();
+      await this.prisma.$transaction([
+        this.prisma.approvalEmailDispatch.update({
+          where: { id: dispatch.id },
+          data: {
+            status: sendRes.deliveryStage,
+            providerMessageId: sendRes.providerMessageId,
+            acceptedAt: sentNow,
+            sentAt: sendRes.deliveryStage === 'SENT' ? sentNow : null,
+          },
+        }),
+        this.prisma.employeeEmailConnection.update({
+          where: { id: conn.id },
+          data: { lastUsedAt: sentNow },
+        }),
+        this.prisma.emailAuditLog.create({
+          data: {
+            actorId: params.actorUserId,
+            companyId: conn.companyId,
+            employeeId: emp.id,
+            action: 'REQUEST_APPROVAL_TEST_EMAIL_SENT',
+            metadata: {
+              requestType: 'TEST_LEAVE',
+              dispatchId: dispatch.id,
+              from: email,
+              to: [FIXED_PRIMARY_TO_EMAIL],
+              cc: [],
+              provider,
+              providerMessageId: sendRes.providerMessageId,
+            },
+          },
+        }),
+      ]);
+
+      return {
+        ok: true,
+        from: email,
+        to: [FIXED_PRIMARY_TO_EMAIL],
+        cc: [],
+        provider,
+        deliveryStage: sendRes.deliveryStage,
+        providerMessageId: sendRes.providerMessageId,
+        subject: rendered.subject,
+      };
+    } catch (err: any) {
+      const code = err instanceof EmailProviderError ? err.code : 'TEST_LEAVE_EMAIL_FAILED';
+      const safeMsg = String(err?.message || 'Failed to send test Leave email').slice(0, 500);
+      await this.prisma.approvalEmailDispatch.update({
         where: { id: dispatch.id },
         data: {
-          status: sendRes.deliveryStage,
-          providerMessageId: sendRes.providerMessageId,
-          acceptedAt: sentNow,
-          sentAt: sendRes.deliveryStage === 'SENT' ? sentNow : null,
+          status: 'FAILED',
+          lastErrorCode: code.slice(0, 120),
+          safeErrorMessage: safeMsg,
         },
-      }),
-      this.prisma.employeeEmailConnection.update({
-        where: { id: conn.id },
-        data: { lastUsedAt: sentNow },
-      }),
-      this.prisma.emailAuditLog.create({
-        data: {
-          actorId: params.actorUserId,
-          companyId: conn.companyId,
-          employeeId: emp.id,
-          action: 'REQUEST_APPROVAL_TEST_EMAIL_SENT',
-          metadata: {
-            requestType: 'TEST_LEAVE',
-            dispatchId: dispatch.id,
-            from: email,
-            to: [FIXED_PRIMARY_TO_EMAIL],
-            cc: [],
-            provider,
-            providerMessageId: sendRes.providerMessageId,
-          },
-        },
-      }),
-    ]);
-
-    return {
-      ok: true,
-      from: email,
-      to: [FIXED_PRIMARY_TO_EMAIL],
-      cc: [],
-      provider,
-      deliveryStage: sendRes.deliveryStage,
-      providerMessageId: sendRes.providerMessageId,
-      subject: rendered.subject,
-    };
+      }).catch(() => undefined);
+      throw new BadRequestException(`Test Leave email failed: ${safeMsg}`);
+    }
   }
 }
