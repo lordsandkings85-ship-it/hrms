@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { DecimalToNumberInterceptor } from './common/interceptors/decimal-to-number.interceptor';
+import { buildCorsOptionsDelegate } from './common/cors/cors-config';
 
 function assertRequiredEnv(envs: string[]): void {
   const missing = envs.filter((e) => !process.env[e] || process.env[e]!.trim() === '');
@@ -35,67 +36,8 @@ async function bootstrap() {
   // Security headers: X-Content-Type-Options, X-Frame-Options, HSTS, etc.
   app.use(helmet());
 
-  // CORS allow-list: prefer the CORS_ORIGINS env var (comma-separated exact
-  // origins). When unset in production, fall back to the explicit Workora
-  // origins (never suffix wildcards like *.vercel.app / *.onrender.com) so
-  // deployments without CORS_ORIGINS configured still boot safely.
-  const corsOrigins = (process.env.CORS_ORIGINS || '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-
-  const DEFAULT_PRODUCTION_ORIGINS = [
-    'https://hrms.lordsandkings.co',
-    'https://workora-hrms.vercel.app',
-    'https://workora-neon.vercel.app',
-    'https://workora-mu.vercel.app',
-    'file://',
-  ];
-
-  if (process.env.NODE_ENV === 'production' && corsOrigins.length === 0) {
-    console.warn(
-      `[CORS] CORS_ORIGINS is unset in production; using explicit defaults: ${DEFAULT_PRODUCTION_ORIGINS.join(', ')}`,
-    );
-  }
-
-  const allowedOrigins: (string | RegExp)[] = corsOrigins.length > 0
-    ? corsOrigins
-    : process.env.NODE_ENV === 'production'
-      ? DEFAULT_PRODUCTION_ORIGINS
-      : [
-        /^http:\/\/localhost(:\d+)?$/,
-        /^http:\/\/127\.0\.0\.1(:\d+)?$/,
-      ];
-
-  app.enableCors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      const ok = allowedOrigins.some((a) =>
-        typeof a === 'string' ? a === origin : a.test(origin),
-      );
-      if (ok) {
-        callback(null, true);
-      } else {
-        callback(new Error(`CORS blocked: ${origin}`));
-      }
-    },
-    credentials: true,
-    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Accept',
-      'Origin',
-      'X-Requested-With',
-      'X-Company-Id',
-      'X-Device-Id',
-      'X-Device-Context',
-      'X-Client-Type',
-      'X-Client-Platform',
-      'X-Client-Arch',
-      'X-OS-Version',
-    ]
-  });
+  // CORS allow-list + same-origin browser form-POST support (e.g. email approval confirm page)
+  app.enableCors(buildCorsOptionsDelegate());
 
   app.setGlobalPrefix('api/v1');
   app.useGlobalInterceptors(new DecimalToNumberInterceptor());
