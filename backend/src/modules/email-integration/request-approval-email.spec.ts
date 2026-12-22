@@ -256,7 +256,20 @@ describe('RequestApprovalEmailService & Templates', () => {
       getAdapter: jest.fn().mockReturnValue({ sendMessage: sendMessageMock }),
     };
 
-    const svc = new RequestApprovalEmailService(prisma, connections, cryptoSvc, registry);
+    const sendReplyMock = jest.fn().mockResolvedValue({
+      sent: true,
+      fromEmail: 'hello@lordsandkingsagro.com',
+      toEmail: 'lak1801@gmail.com',
+      transport: 'RESEND',
+    });
+    const svc = new RequestApprovalEmailService(
+      prisma,
+      connections,
+      cryptoSvc,
+      registry,
+      undefined,
+      { sendFromManagement: sendReplyMock } as any,
+    );
     await svc.processDispatchJob('disp-99');
 
     expect(sendMessageMock).toHaveBeenCalledTimes(1);
@@ -279,21 +292,153 @@ describe('RequestApprovalEmailService & Templates', () => {
     expect(reviewRes.action).toBe('APPROVE');
     expect(approveMock).not.toHaveBeenCalled();
 
-    // 2. REJECT without reason is refused before consuming token
-    const missingReason = await svc.confirmActionToken(rawReject, '');
-    expect(missingReason.ok).toBe(false);
-    expect(rejectMock).not.toHaveBeenCalled();
-
-    // 3. Confirm APPROVE triggers domain service & invalidates sibling REJECT token
+    // 2. Confirm APPROVE triggers domain service, sends reply mail from hello@lordsandkingsagro.com, and invalidates sibling REJECT token
     const confirmApprove = await svc.confirmActionToken(rawApprove, 'Approved via mail');
     expect(confirmApprove.ok).toBe(true);
     expect(approveMock).toHaveBeenCalledWith('perm-99', 'co-1', 'approver-admin-user', 'Approved via mail');
+    expect(sendReplyMock).toHaveBeenCalledTimes(1);
+    expect(sendReplyMock.mock.calls[0][0]).toMatchObject({
+      companyId: 'co-1',
+      toEmail: 'lak1801@gmail.com',
+    });
+    expect(sendReplyMock.mock.calls[0][0].subject).toContain('[APPROVED]');
 
-    // 4. Replay of APPROVE or sibling REJECT reports already processed without double-executing
+    // 3. Replay of APPROVE or sibling REJECT reports already processed without double-executing
     const replay = await svc.confirmActionToken(rawReject, 'Late reject');
     expect(replay.ok).toBe(false);
     expect(replay.alreadyProcessed).toBe(true);
     expect(rejectMock).not.toHaveBeenCalled();
+  });
+
+  it('allows REJECT without a reason and sends decision reply mail to the employee personal mailbox', async () => {
+    const cryptoSvc = new TokenCryptoService();
+    const registry = new ApprovalActionRegistryService();
+    const rejectMock = jest.fn().mockResolvedValue({ status: 'rejected' });
+    let status = 'pending';
+
+    registry.register('LEAVE', {
+      getSummary: async (id) => ({
+        requestType: 'LEAVE',
+        requestId: id,
+        companyId: 'co-1',
+        employeeId: 'emp-1',
+        employeeName: 'Mahendran Kumar',
+        employeeCode: 'LAK1801',
+        department: 'Finance',
+        companyName: 'Lords & Kings Agro',
+        status,
+        title: 'Casual Leave (2026-12-24)',
+        summaryLine: 'Casual Leave (2026-12-24)',
+        details: [{ label: 'Dates', value: '2026-12-24' }],
+        reason: 'Personal',
+      }),
+      approve: jest.fn(),
+      reject: async (...args) => {
+        status = 'rejected';
+        return rejectMock(...args);
+      },
+    });
+
+    const tokenRows: any[] = [];
+    const dispatchRow: any = {
+      id: 'disp-rej-1',
+      companyId: 'co-1',
+      employeeId: 'emp-1',
+      requestType: 'LEAVE',
+      requestId: 'leave-77',
+      connectionId: 'conn-1',
+      authenticatedSender: 'lak1801@gmail.com',
+      toRecipients: 'hello@lordsandkingsagro.com',
+      ccRecipients: '',
+      subject: '[Workora Leave Request] Mahendran Kumar (LAK1801) - Casual Leave (2026-12-24)',
+      payloadSnapshot: {
+        requestType: 'LEAVE',
+        requestId: 'leave-77',
+        title: 'Casual Leave (2026-12-24)',
+        summaryLine: 'Casual Leave (2026-12-24)',
+        employeeName: 'Mahendran Kumar',
+        submittedAtIso: new Date().toISOString(),
+        details: [{ label: 'Dates', value: '2026-12-24' }],
+      },
+      status: 'PENDING',
+    };
+
+    const prisma: any = {
+      approvalEmailDispatch: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue(dispatchRow),
+        update: jest.fn().mockResolvedValue(dispatchRow),
+      },
+      emailApprovalToken: {
+        updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
+          let count = 0;
+          for (const t of tokenRows) {
+            if (where.id && typeof where.id === 'string' && t.id !== where.id) continue;
+            if (where.id?.not && t.id === where.id.not) continue;
+            if (where.consumedAt === null && t.consumedAt !== null) continue;
+            if (where.invalidatedAt === null && t.invalidatedAt !== null) continue;
+            Object.assign(t, data);
+            count++;
+          }
+          return { count };
+        }),
+        create: jest.fn().mockImplementation(async ({ data }) => {
+          const row = { id: `tok-${tokenRows.length + 1}`, consumedAt: null, invalidatedAt: null, ...data };
+          tokenRows.push(row);
+          return row;
+        }),
+        findUnique: jest.fn().mockImplementation(async ({ where }) => {
+          const found = tokenRows.find((t) => t.tokenHash === where.tokenHash);
+          return found ? { ...found, dispatch: dispatchRow } : null;
+        }),
+        update: jest.fn().mockImplementation(async ({ where, data }) => {
+          const found = tokenRows.find((t) => t.id === where.id);
+          if (found) Object.assign(found, data);
+          return found;
+        }),
+      },
+      employeeEmailConnection: { update: jest.fn().mockResolvedValue({}) },
+      emailAuditLog: { create: jest.fn().mockResolvedValue({}) },
+      user: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'approver-admin-user' }),
+        findUnique: jest.fn().mockResolvedValue({ email: 'hello@lordsandkingsagro.com', employee: null }),
+      },
+      $transaction: jest.fn().mockImplementation(async (ops: any[]) => Promise.all(ops)),
+    };
+
+    const sendMessageMock = jest.fn().mockResolvedValue({ providerMessageId: 'msg-rej', deliveryStage: 'SENT' });
+    const connections: any = {
+      getValidAccessToken: jest.fn().mockResolvedValue({ accessToken: 'tok', email: 'lak1801@gmail.com', provider: 'GMAIL' }),
+      getAdapter: jest.fn().mockReturnValue({ sendMessage: sendMessageMock }),
+    };
+    const sendReplyMock = jest.fn().mockResolvedValue({
+      sent: true,
+      fromEmail: 'hello@lordsandkingsagro.com',
+      toEmail: 'lak1801@gmail.com',
+      transport: 'RESEND',
+    });
+
+    const svc = new RequestApprovalEmailService(
+      prisma,
+      connections,
+      cryptoSvc,
+      registry,
+      undefined,
+      { sendFromManagement: sendReplyMock } as any,
+    );
+    await svc.processDispatchJob('disp-rej-1');
+
+    const sentText = sendMessageMock.mock.calls[0][0].text;
+    const rawReject = decodeURIComponent(/review\?token=([^"&\s]+)/.exec(sentText.split('Reject Request: ')[1])![1]);
+
+    // Empty reason succeeds!
+    const confirmReject = await svc.confirmActionToken(rawReject, '');
+    expect(confirmReject.ok).toBe(true);
+    expect(rejectMock).toHaveBeenCalledWith('leave-77', 'co-1', 'approver-admin-user', '');
+    expect(confirmReject.replyEmail?.sent).toBe(true);
+    expect(sendReplyMock).toHaveBeenCalledTimes(1);
+    expect(sendReplyMock.mock.calls[0][0].subject).toContain('[REJECTED]');
+    expect(sendReplyMock.mock.calls[0][0].toEmail).toBe('lak1801@gmail.com');
   });
 
   it('sends [TEST] Leave email strictly to hello@lordsandkingsagro.com with zero CC recipients and working Accept/Reject tokens', async () => {

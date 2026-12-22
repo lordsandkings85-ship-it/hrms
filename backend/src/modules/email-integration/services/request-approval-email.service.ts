@@ -28,6 +28,11 @@ import {
   renderRequestApprovalEmail,
   RequestApprovalEmailPayload,
 } from '../templates/request-approval-email.template';
+import { renderRequestDecisionReplyEmail } from '../templates/request-decision-reply-email.template';
+import {
+  ManagementReplyMailerService,
+  ManagementSendResult,
+} from './management-reply-mailer.service';
 
 const MAX_DISPATCH_ATTEMPTS = 5;
 const ACTION_TOKEN_TTL_DAYS = 14;
@@ -50,6 +55,7 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
   private readonly logger = new Logger(RequestApprovalEmailService.name);
   private processing = false;
   private shuttingDown = false;
+  private readonly activeConfirmKeys = new Set<string>();
 
   constructor(
     private prisma: PrismaService,
@@ -57,6 +63,7 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
     private cryptoSvc: TokenCryptoService,
     private registry: ApprovalActionRegistryService,
     @Optional() private notifications?: NotificationsService,
+    @Optional() private managementReply?: ManagementReplyMailerService,
   ) {}
 
   onModuleInit() {
@@ -523,9 +530,18 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
 
   /**
    * Called whenever a request is approved/rejected/cancelled inside the HRMS web/desktop app
-   * so email action links reflect "Already Processed" cleanly.
+   * so email action links reflect "Already Processed" cleanly and (for approvals/rejections)
+   * a confirmation reply is sent from hello@lordsandkingsagro.com to the employee's personal email.
    */
-  async invalidateTokensForRequest(requestType: ApprovalRequestType, requestId: string) {
+  async invalidateTokensForRequest(
+    requestType: ApprovalRequestType,
+    requestId: string,
+    decision?: {
+      action: 'APPROVE' | 'REJECT';
+      actorId?: string;
+      reason?: string | null;
+    },
+  ) {
     try {
       await this.prisma.emailApprovalToken.updateMany({
         where: {
@@ -538,6 +554,11 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       });
     } catch {
       // Best-effort cleanup
+    }
+
+    const key = `${requestType}:${requestId}`;
+    if (decision && !this.activeConfirmKeys.has(key)) {
+      void this.sendDecisionReplyAfterHrmsAction(requestType, requestId, decision).catch(() => undefined);
     }
   }
 
@@ -680,6 +701,7 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
     action?: 'APPROVE' | 'REJECT';
     requestType?: ApprovalRequestType;
     summary?: ApprovalRequestSummary | null;
+    replyEmail?: ManagementSendResult | null;
     message: string;
     frontendUrl: string;
   }> {
@@ -690,7 +712,10 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
     }
 
     const tokenHash = this.cryptoSvc.hashSecret(cleanedToken, TOKEN_HASH_CONTEXT);
-    const token = await this.prisma.emailApprovalToken.findUnique({ where: { tokenHash } });
+    const token = await this.prisma.emailApprovalToken.findUnique({
+      where: { tokenHash },
+      include: { dispatch: true },
+    });
     if (!token) {
       return { ok: false, message: 'Approval link is invalid or unrecognized.', frontendUrl };
     }
@@ -709,15 +734,6 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
     }
 
     const note = (noteOrReason || '').trim();
-    if (action === 'REJECT' && note.length < 3) {
-      return {
-        ok: false,
-        action,
-        requestType: reqType,
-        message: 'A rejection reason (at least 3 characters) is required to reject a request.',
-        frontendUrl,
-      };
-    }
 
     const now = new Date();
     const claim = await this.prisma.emailApprovalToken.updateMany({
@@ -788,6 +804,8 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       };
     }
 
+    const confirmKey = `${reqType}:${token.requestId}`;
+    this.activeConfirmKeys.add(confirmKey);
     try {
       if (action === 'APPROVE') {
         await handler.approve(
@@ -816,6 +834,8 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
         message: err?.message || 'Failed to update request in Workora HRMS.',
         frontendUrl,
       };
+    } finally {
+      this.activeConfirmKeys.delete(confirmKey);
     }
 
     await this.prisma.$transaction([
@@ -856,16 +876,343 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
     ]);
 
     const updatedSummary = await handler.getSummary(token.requestId).catch(() => summary);
+    const replyEmail = await this.dispatchDecisionReply({
+      companyId: token.companyId,
+      employeeId: token.employeeId,
+      requestType: reqType,
+      requestId: token.requestId,
+      action,
+      actorId: approverId,
+      decisionNote: note || null,
+      decisionByEmail: token.recipientEmail || FIXED_PRIMARY_TO_EMAIL,
+      summary: updatedSummary || summary,
+      preferredRecipient: token.dispatch?.authenticatedSender || null,
+      originalSubject: token.dispatch?.subject || null,
+      frontendUrl,
+    });
+
     return {
       ok: true,
       action,
       requestType: reqType,
       summary: updatedSummary,
+      replyEmail,
       message:
         action === 'APPROVE'
           ? `Approved ${summary.employeeName}'s request and updated Workora HRMS immediately.`
-          : `Rejected ${summary.employeeName}'s request and recorded your reason in Workora HRMS.`,
+          : `Rejected ${summary.employeeName}'s request and updated Workora HRMS immediately.`,
       frontendUrl,
+    };
+  }
+
+  private async resolveEmployeePersonalRecipient(
+    employeeId: string,
+    preferredEmail?: string | null,
+  ): Promise<string | null> {
+    const cleanPref = (preferredEmail || '').trim().toLowerCase();
+    if (cleanPref && cleanPref !== FIXED_PRIMARY_TO_EMAIL) {
+      return cleanPref;
+    }
+
+    if (this.prisma.employeeEmailConnection?.findFirst) {
+      const conn = await this.prisma.employeeEmailConnection
+        .findFirst({
+          where: { employeeId },
+          orderBy: { connectedAt: 'desc' },
+          select: { normalizedEmail: true, status: true },
+        })
+        .catch(() => null);
+      const norm = (conn?.normalizedEmail || '').trim().toLowerCase();
+      if (norm && norm !== FIXED_PRIMARY_TO_EMAIL) return norm;
+    }
+
+    if (this.prisma.employee?.findUnique) {
+      const emp = await this.prisma.employee
+        .findUnique({ where: { id: employeeId }, select: { email: true } })
+        .catch(() => null);
+      const empEmail = (emp?.email || '').trim().toLowerCase();
+      if (empEmail && empEmail !== FIXED_PRIMARY_TO_EMAIL && empEmail.includes('@')) {
+        return empEmail;
+      }
+    }
+
+    return null;
+  }
+
+  private async resolveApproverName(actorId?: string | null): Promise<string | null> {
+    if (!actorId || !this.prisma.user?.findUnique) return null;
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { id: actorId },
+        select: {
+          email: true,
+          employee: { select: { firstName: true, lastName: true } },
+        },
+      });
+      const fullName = user?.employee
+        ? `${user.employee.firstName ?? ''} ${user.employee.lastName ?? ''}`.trim()
+        : '';
+      return fullName || user?.email || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async sendDecisionReplyAfterHrmsAction(
+    requestType: ApprovalRequestType,
+    requestId: string,
+    decision: { action: 'APPROVE' | 'REJECT'; actorId?: string; reason?: string | null },
+  ): Promise<ManagementSendResult | null> {
+    if (!this.managementReply) return null;
+    const handler = this.registry.getHandler(requestType);
+    if (!handler) return null;
+    const summary = await handler.getSummary(requestId).catch(() => null);
+    if (!summary) return null;
+
+    const dispatch = this.prisma.approvalEmailDispatch?.findFirst
+      ? await this.prisma.approvalEmailDispatch
+          .findFirst({
+            where: { requestType, requestId },
+            orderBy: { createdAt: 'desc' },
+          })
+          .catch(() => null)
+      : null;
+
+    return this.dispatchDecisionReply({
+      companyId: summary.companyId,
+      employeeId: summary.employeeId,
+      requestType,
+      requestId,
+      action: decision.action,
+      actorId: decision.actorId || summary.companyId,
+      decisionNote: decision.reason || null,
+      decisionByEmail: FIXED_PRIMARY_TO_EMAIL,
+      summary,
+      preferredRecipient: dispatch?.authenticatedSender || null,
+      originalSubject: dispatch?.subject || null,
+      frontendUrl: getFrontendRedirectBase(),
+    });
+  }
+
+  private async dispatchDecisionReply(params: {
+    companyId: string;
+    employeeId: string;
+    requestType: ApprovalRequestType;
+    requestId: string;
+    action: 'APPROVE' | 'REJECT';
+    actorId: string;
+    decisionNote: string | null;
+    decisionByEmail: string;
+    summary: ApprovalRequestSummary;
+    preferredRecipient: string | null;
+    originalSubject: string | null;
+    frontendUrl: string;
+  }): Promise<ManagementSendResult | null> {
+    if (!this.managementReply) return null;
+
+    const recipient = await this.resolveEmployeePersonalRecipient(
+      params.employeeId,
+      params.preferredRecipient,
+    );
+    if (!recipient) {
+      await this.prisma.emailAuditLog
+        ?.create({
+          data: {
+            actorId: params.actorId,
+            companyId: params.companyId,
+            employeeId: params.employeeId,
+            action: 'REQUEST_DECISION_REPLY_SKIPPED',
+            metadata: {
+              requestType: params.requestType,
+              requestId: params.requestId,
+              reason: 'No personal email address found for employee',
+            },
+          },
+        })
+        .catch(() => undefined);
+      return {
+        sent: false,
+        fromEmail: FIXED_PRIMARY_TO_EMAIL,
+        toEmail: '',
+        error: 'Employee has no personal email address on file.',
+      };
+    }
+
+    const approverName = await this.resolveApproverName(params.actorId);
+    const rendered = renderRequestDecisionReplyEmail({
+      action: params.action,
+      requestType: params.requestType,
+      title: params.summary.title,
+      summaryLine: params.summary.summaryLine,
+      employeeName: params.summary.employeeName,
+      employeeCode: params.summary.employeeCode,
+      department: params.summary.department,
+      companyName: params.summary.companyName,
+      details: params.summary.details,
+      decisionByEmail: params.decisionByEmail || FIXED_PRIMARY_TO_EMAIL,
+      approverName,
+      decisionNote: params.decisionNote,
+      decidedAtIso: new Date().toISOString(),
+      originalSubject: params.originalSubject,
+      frontendUrl: params.frontendUrl,
+    });
+
+    const sendRes = await this.managementReply.sendFromManagement({
+      companyId: params.companyId,
+      toEmail: recipient,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+    });
+
+    await this.prisma.emailAuditLog
+      ?.create({
+        data: {
+          actorId: params.actorId,
+          companyId: params.companyId,
+          employeeId: params.employeeId,
+          action: sendRes.sent
+            ? 'REQUEST_DECISION_REPLY_SENT'
+            : 'REQUEST_DECISION_REPLY_FAILED',
+          metadata: {
+            requestType: params.requestType,
+            requestId: params.requestId,
+            decision: params.action,
+            fromEmail: sendRes.fromEmail,
+            toEmail: sendRes.toEmail,
+            transport: sendRes.transport || null,
+            error: sendRes.error || null,
+          },
+        },
+      })
+      .catch(() => undefined);
+
+    return sendRes;
+  }
+
+  async sendTestReplyEmail(params: {
+    companyId: string;
+    actorUserId: string;
+    employeeId?: string;
+    toEmail?: string;
+  }) {
+    if (!this.managementReply) {
+      throw new BadRequestException('Management reply mailer is not available.');
+    }
+
+    let empName = 'Team Member';
+    let empCode: string | null = null;
+    let deptName: string | null = null;
+    let companyName = 'Lords & Kings Group';
+    let targetEmail = (params.toEmail || '').trim().toLowerCase();
+    let employeeId = params.employeeId || null;
+
+    if (!targetEmail) {
+      const conn = employeeId
+        ? await this.prisma.employeeEmailConnection.findFirst({
+            where: { employeeId, status: 'CONNECTED' },
+            include: {
+              employee: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  employeeCode: true,
+                  department: { select: { name: true } },
+                  company: { select: { name: true, displayName: true } },
+                },
+              },
+            },
+          })
+        : await this.prisma.employeeEmailConnection.findFirst({
+            where: { companyId: params.companyId, status: 'CONNECTED' },
+            orderBy: { connectedAt: 'desc' },
+            include: {
+              employee: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  employeeCode: true,
+                  department: { select: { name: true } },
+                  company: { select: { name: true, displayName: true } },
+                },
+              },
+            },
+          });
+
+      if (conn?.normalizedEmail) {
+        targetEmail = conn.normalizedEmail;
+        if (conn.employee) {
+          employeeId = conn.employee.id;
+          empName = `${conn.employee.firstName ?? ''} ${conn.employee.lastName ?? ''}`.trim() || empName;
+          empCode = conn.employee.employeeCode;
+          deptName = conn.employee.department?.name || null;
+          companyName = conn.employee.company?.displayName || conn.employee.company?.name || companyName;
+        }
+      }
+    }
+
+    if (!targetEmail) {
+      throw new BadRequestException(
+        'Enter a target employee email or connect an employee personal mailbox first.',
+      );
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const rendered = renderRequestDecisionReplyEmail({
+      action: 'APPROVE',
+      requestType: 'TEST_LEAVE',
+      title: `[TEST] Casual Leave Request (${todayStr})`,
+      summaryLine: `[TEST] Casual Leave (${todayStr})`,
+      employeeName: empName,
+      employeeCode: empCode,
+      department: deptName,
+      companyName,
+      details: [
+        { label: 'Leave Type', value: 'Casual Leave (Paid) — TEST REPLY' },
+        { label: 'Dates', value: todayStr },
+      ],
+      decisionByEmail: FIXED_PRIMARY_TO_EMAIL,
+      decisionNote: 'Sample management reply test (optional note).',
+      decidedAtIso: new Date().toISOString(),
+      frontendUrl: getFrontendRedirectBase(),
+    });
+
+    const sendRes = await this.managementReply.sendFromManagement({
+      companyId: params.companyId,
+      toEmail: targetEmail,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+    });
+
+    if (!sendRes.sent) {
+      throw new BadRequestException(sendRes.error || 'Failed to send test reply email.');
+    }
+
+    await this.prisma.emailAuditLog
+      ?.create({
+        data: {
+          actorId: params.actorUserId,
+          companyId: params.companyId,
+          employeeId,
+          action: 'MANAGEMENT_TEST_REPLY_EMAIL_SENT',
+          metadata: {
+            fromEmail: sendRes.fromEmail,
+            toEmail: sendRes.toEmail,
+            transport: sendRes.transport || null,
+          },
+        },
+      })
+      .catch(() => undefined);
+
+    return {
+      ok: true,
+      from: sendRes.fromEmail,
+      to: sendRes.toEmail,
+      transport: sendRes.transport,
+      subject: rendered.subject,
     };
   }
 

@@ -13,6 +13,7 @@ import { EmailIntegrationController } from './controllers/email-integration.cont
 import { AdminEmailIntegrationController } from './controllers/admin-email-integration.controller';
 import { RequestApprovalEmailService } from './services/request-approval-email.service';
 import { ApprovalActionRegistryService } from './services/approval-action-registry.service';
+import { ManagementReplyMailerService } from './services/management-reply-mailer.service';
 import { TokenCryptoService } from './services/token-crypto.service';
 import { EmailConnectionService } from './services/email-connection.service';
 import { DailyReportSnapshotService } from './services/daily-report-snapshot.service';
@@ -27,6 +28,7 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
   let baseUrl: string;
   let requestApprovals: RequestApprovalEmailService;
   const sentMessages: any[] = [];
+  const replyMessages: any[] = [];
   const tokenRows: any[] = [];
   const dispatchRows: any[] = [];
 
@@ -170,6 +172,20 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
         { provide: MicrosoftGraphProviderAdapter, useValue: {} },
         TokenCryptoService,
         ApprovalActionRegistryService,
+        {
+          provide: ManagementReplyMailerService,
+          useValue: {
+            sendFromManagement: jest.fn().mockImplementation(async (input) => {
+              replyMessages.push(input);
+              return {
+                sent: true,
+                fromEmail: 'hello@lordsandkingsagro.com',
+                toEmail: input.toEmail,
+                transport: 'RESEND',
+              };
+            }),
+          },
+        },
         RequestApprovalEmailService,
       ],
     }).compile();
@@ -241,6 +257,10 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
     const confHtml = await confRes.text();
     expect(confRes.status).toBe(200);
     expect(confHtml).toContain('Request Approved');
+    expect(confHtml).toContain('hello@lordsandkingsagro.com');
+    expect(confHtml).toContain('lak1807@gmail.com');
+    expect(replyMessages.length).toBe(1);
+    expect(replyMessages[0].toEmail).toBe('lak1807@gmail.com');
 
     // 2b. Verify untrusted foreign Origin does not receive Access-Control-Allow-Origin
     const evilRes = await fetch(`${baseUrl}/email-integration/request-actions/confirm`, {
@@ -274,13 +294,16 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
     const revRej = await fetch(
       `${baseUrl}/email-integration/request-actions/review?token=${encodeURIComponent(rawReject)}`,
     );
+    const revRejHtml = await revRej.text();
     expect(revRej.status).toBe(200);
-    expect(await revRej.text()).toContain('Confirm Request Rejection');
+    expect(revRejHtml).toContain('Confirm Request Rejection');
+    expect(revRejHtml).toContain('Rejection Reason (Optional)');
+    expect(revRejHtml).not.toContain('required minlength');
 
     const rejBody = new URLSearchParams();
     rejBody.set('token', rawReject);
-    rejBody.set('note', 'Coverage unavailable on that date');
-    // Simulate privacy mode / sandboxed webview sending Origin: null on form POST
+    rejBody.set('note', '');
+    // Simulate privacy mode / sandboxed webview sending Origin: null on form POST with NO rejection reason
     const confRej = await fetch(`${baseUrl}/email-integration/request-actions/confirm`, {
       method: 'POST',
       headers: {
@@ -291,7 +314,11 @@ describe('RequestApprovalActionController HTTP Pipeline', () => {
     });
     expect(confRej.status).toBe(200);
     expect(confRej.headers.get('access-control-allow-origin')).toBeNull();
-    expect(await confRej.text()).toContain('Request Rejected');
+    const rejConfHtml = await confRej.text();
+    expect(rejConfHtml).toContain('Request Rejected');
+    expect(replyMessages.length).toBe(2);
+    expect(replyMessages[1].toEmail).toBe('lak1807@gmail.com');
+    expect(replyMessages[1].subject).toContain('[REJECTED]');
 
     expect(
       isSameServerOrigin(

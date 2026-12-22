@@ -122,14 +122,13 @@ export function renderRequestActionReviewPage(params: {
           ? `<form class="form-wrap" method="POST" action="${esc(params.confirmPostPath)}">
               <input type="hidden" name="token" value="${esc(params.rawToken)}" />
               <label class="field-label" for="decision-note">
-                ${isApprove ? 'Approval Note (Optional)' : 'Rejection Reason (Required)'}
+                ${isApprove ? 'Approval Note (Optional)' : 'Rejection Reason (Optional)'}
               </label>
               <textarea
                 id="decision-note"
                 name="note"
-                ${isApprove ? '' : 'required minlength="3"'}
                 maxlength="500"
-                placeholder="${isApprove ? 'Optional note for the employee and audit log...' : 'Please enter why this request is being rejected (minimum 3 characters)...'}"
+                placeholder="Optional note or reason for the employee and audit log..."
               ></textarea>
               <button type="submit" class="btn ${isApprove ? 'btn-approve' : 'btn-reject'}">
                 ${isApprove ? 'Confirm & Accept Request' : 'Confirm & Reject Request'}

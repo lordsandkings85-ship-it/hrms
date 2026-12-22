@@ -13,9 +13,11 @@ import { DailyReportsController } from './controllers/daily-reports.controller';
 import { AdminEmailIntegrationController } from './controllers/admin-email-integration.controller';
 import { RequestApprovalActionController } from './controllers/request-approval-action.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { MailModule } from '../../common/mail/mail.module';
+import { ManagementReplyMailerService } from './services/management-reply-mailer.service';
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, MailModule],
   controllers: [
     EmailIntegrationController,
     DailyReportsController,
@@ -31,6 +33,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     DailyReportSnapshotService,
     EmailDeliveryQueueService,
     ApprovalActionRegistryService,
+    ManagementReplyMailerService,
     RequestApprovalEmailService,
   ],
   exports: [
@@ -38,6 +41,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     DailyReportSnapshotService,
     EmailDeliveryQueueService,
     ApprovalActionRegistryService,
+    ManagementReplyMailerService,
     RequestApprovalEmailService,
   ],
 })

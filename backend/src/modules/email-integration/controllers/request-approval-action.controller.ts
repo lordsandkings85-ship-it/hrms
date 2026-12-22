@@ -107,12 +107,27 @@ export class RequestApprovalActionController {
 
       if (result.ok) {
         const isApproved = result.action === 'APPROVE';
+        const escText = (v?: string | null) =>
+          String(v || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        const reply = result.replyEmail;
+        const replyBoxHtml = reply
+          ? reply.sent
+            ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;">Decision reply email sent from <strong>${escText(reply.fromEmail)}</strong> to <strong>${escText(reply.toEmail)}</strong>.</div>`
+            : reply.toEmail
+              ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;font-size:12px;color:#92400e;">Decision saved in HRMS. Reply email from ${escText(reply.fromEmail)} to ${escText(reply.toEmail)} was not delivered: ${escText(reply.error || 'Management Reply Sender not configured')}</div>`
+              : ''
+          : '';
         const html = renderRequestActionResultPage({
           ok: true,
           heading: isApproved ? 'Request Approved' : 'Request Rejected',
           badgeText: isApproved ? 'APPROVED' : 'REJECTED',
           badgeTone: isApproved ? 'approved' : 'rejected',
           message: result.message,
+          detailsHtml: replyBoxHtml,
           frontendUrl: result.frontendUrl,
         });
         res.status(200).send(html);

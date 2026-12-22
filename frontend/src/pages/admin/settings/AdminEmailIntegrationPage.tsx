@@ -58,6 +58,16 @@ export default function AdminEmailIntegrationPage() {
   const [msRedirectUri, setMsRedirectUri] = useState('');
   const [applyToAllCompanies, setApplyToAllCompanies] = useState(true);
 
+  // Management Reply Sender (hello@lordsandkingsagro.com -> employee personal mailbox on Approve/Reject)
+  const [replyFromEmail, setReplyFromEmail] = useState('hello@lordsandkingsagro.com');
+  const [replyTransportMode, setReplyTransportMode] = useState<'AUTO' | 'RESEND' | 'SMTP'>('AUTO');
+  const [replyResendApiKey, setReplyResendApiKey] = useState('');
+  const [replySmtpHost, setReplySmtpHost] = useState('smtp.hostinger.com');
+  const [replySmtpPort, setReplySmtpPort] = useState(465);
+  const [replySmtpUser, setReplySmtpUser] = useState('hello@lordsandkingsagro.com');
+  const [replySmtpPass, setReplySmtpPass] = useState('');
+  const [replyTestTargetEmail, setReplyTestTargetEmail] = useState('');
+
   useEffect(() => {
     if (!settingsData) return;
     const s = settingsData.settings || {};
@@ -85,6 +95,14 @@ export default function AdminEmailIntegrationPage() {
       setMsClientId(apps.microsoft.clientId || '');
       setMsTenantId(apps.microsoft.tenantId || 'common');
       setMsRedirectUri(apps.microsoft.redirectUri || '');
+    }
+    const mgmt = settingsData.managementReply;
+    if (mgmt) {
+      setReplyFromEmail(mgmt.fromEmail || 'hello@lordsandkingsagro.com');
+      setReplyTransportMode(mgmt.transportMode || 'AUTO');
+      setReplySmtpHost(mgmt.smtpHost || 'smtp.hostinger.com');
+      setReplySmtpPort(Number(mgmt.smtpPort || 465));
+      setReplySmtpUser(mgmt.smtpUser || mgmt.fromEmail || 'hello@lordsandkingsagro.com');
     }
   }, [settingsData]);
 
@@ -183,6 +201,39 @@ export default function AdminEmailIntegrationPage() {
     onError: (e: any) => toastError(e?.message || 'Failed to send test Leave mail'),
   });
 
+  const saveMgmtReplyMut = useMutation({
+    mutationFn: () =>
+      adminEmailIntegrationApi.updateManagementReply({
+        fromEmail: replyFromEmail.trim() || 'hello@lordsandkingsagro.com',
+        transportMode: replyTransportMode,
+        ...(replyResendApiKey.trim() ? { resendApiKey: replyResendApiKey.trim() } : {}),
+        smtpHost: replySmtpHost.trim() || 'smtp.hostinger.com',
+        smtpPort: Number(replySmtpPort) || 465,
+        smtpSecure: Number(replySmtpPort) === 465,
+        smtpUser: replySmtpUser.trim() || replyFromEmail.trim() || 'hello@lordsandkingsagro.com',
+        ...(replySmtpPass.trim() ? { smtpPass: replySmtpPass.trim() } : {}),
+        applyToAllCompanies,
+      }),
+    onSuccess: () => {
+      setReplyResendApiKey('');
+      setReplySmtpPass('');
+      toastSuccess('Management reply sender settings saved.');
+      qc.invalidateQueries({ queryKey: ['admin-email-settings'] });
+    },
+    onError: (e: any) => toastError(e?.message || 'Failed to save management reply sender'),
+  });
+
+  const testReplyMailMut = useMutation({
+    mutationFn: () =>
+      adminEmailIntegrationApi.sendTestReplyEmail(
+        replyTestTargetEmail.trim() ? { toEmail: replyTestTargetEmail.trim() } : undefined,
+      ),
+    onSuccess: (res: any) => {
+      toastSuccess(`Test decision reply sent from ${res.from} to ${res.to} via ${res.transport}.`);
+    },
+    onError: (e: any) => toastError(e?.message || 'Failed to send test reply mail'),
+  });
+
   if (isLoading) {
     return (
       <div className="p-8 flex items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
@@ -259,6 +310,13 @@ export default function AdminEmailIntegrationPage() {
                   ? 'Configured (Server Env)'
                   : 'Configured (Admin DB)'
                 : 'Needs Client ID & Secret below',
+            },
+            {
+              label: 'Management Decision Reply',
+              ok: Boolean(readiness.managementReplyConfigured),
+              note: readiness.managementReplyConfigured
+                ? `Active (${readiness.managementReplySource})`
+                : 'Needs Resend API Key or SMTP below',
             },
           ].map((item) => (
             <span
@@ -553,6 +611,141 @@ export default function AdminEmailIntegrationPage() {
               />
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Management Reply Sender Card */}
+      <div
+        className="rounded-2xl border p-6 space-y-4"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Management Decision Reply Sender (From: {replyFromEmail || 'hello@lordsandkingsagro.com'})
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              Automatically replies to the employee&apos;s personal mailbox after a request is Approved or Rejected. Uses HTTPS (Resend API / OAuth) or Hostinger SMTP. Rejection reasons are optional.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => testReplyMailMut.mutate()}
+              disabled={testReplyMailMut.isPending}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {testReplyMailMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
+              Test Reply Mail
+            </button>
+            <button
+              type="button"
+              onClick={() => saveMgmtReplyMut.mutate()}
+              disabled={saveMgmtReplyMut.isPending}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {saveMgmtReplyMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              Save Reply Sender
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+              Management Sender Email (From)
+            </label>
+            <input
+              type="email"
+              value={replyFromEmail}
+              onChange={(e) => setReplyFromEmail(e.target.value)}
+              placeholder="hello@lordsandkingsagro.com"
+              className="w-full px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+              Delivery Transport
+            </label>
+            <select
+              value={replyTransportMode}
+              onChange={(e) => setReplyTransportMode(e.target.value as 'AUTO' | 'RESEND' | 'SMTP')}
+              className="w-full px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            >
+              <option value="AUTO">Auto (OAuth → Resend HTTPS → SMTP)</option>
+              <option value="RESEND">Resend HTTPS API (Port 443)</option>
+              <option value="SMTP">Hostinger / Direct SMTP</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+              Resend API Key {settingsData?.managementReply?.hasResendApiKey ? '(Configured — leave blank to keep)' : '(Recommended on Render Free)'}
+            </label>
+            <input
+              type="password"
+              value={replyResendApiKey}
+              onChange={(e) => setReplyResendApiKey(e.target.value)}
+              placeholder={settingsData?.managementReply?.hasResendApiKey ? '•••••••• (already configured)' : 're_...'}
+              className="w-full px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+              SMTP Host (Optional Fallback)
+            </label>
+            <input
+              type="text"
+              value={replySmtpHost}
+              onChange={(e) => setReplySmtpHost(e.target.value)}
+              placeholder="smtp.hostinger.com"
+              className="w-full px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+              SMTP Port &amp; Username
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                value={replySmtpPort}
+                onChange={(e) => setReplySmtpPort(Number(e.target.value) || 465)}
+                className="w-24 px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)]"
+              />
+              <input
+                type="text"
+                value={replySmtpUser}
+                onChange={(e) => setReplySmtpUser(e.target.value)}
+                placeholder="hello@lordsandkingsagro.com"
+                className="flex-1 px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)]"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+              SMTP Password {settingsData?.managementReply?.hasSmtpPass ? '(Saved — leave blank to keep)' : ''}
+            </label>
+            <input
+              type="password"
+              value={replySmtpPass}
+              onChange={(e) => setReplySmtpPass(e.target.value)}
+              placeholder={settingsData?.managementReply?.hasSmtpPass ? '•••••••• (already saved)' : 'Hostinger mailbox password'}
+              className="w-full px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs font-mono text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <input
+            type="email"
+            value={replyTestTargetEmail}
+            onChange={(e) => setReplyTestTargetEmail(e.target.value)}
+            placeholder="Optional Test Recipient email (defaults to connected employee mailbox)"
+            className="flex-1 min-w-[260px] max-w-md px-3 py-2 rounded-lg bg-[var(--surface-alt)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+          />
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Active transport: <strong>{settingsData?.managementReply?.effectiveSource || 'NONE'}</strong>
+          </span>
         </div>
       </div>
 

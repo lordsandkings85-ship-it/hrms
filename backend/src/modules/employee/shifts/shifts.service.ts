@@ -422,7 +422,10 @@ export class ShiftsService implements OnModuleInit {
         data: { shiftId: req.requestedShiftId, employeeId: req.employeeId, effectiveFrom: req.effectiveFrom },
       }),
     ]);
-    void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id);
+    void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id, {
+      action: 'APPROVE',
+      actorId: approverId,
+    });
     return req;
   }
 
@@ -436,7 +439,10 @@ export class ShiftsService implements OnModuleInit {
       where: { id },
       data: { status: 'rejected', approvedBy: approverId },
     });
-    void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id);
+    void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id, {
+      action: 'REJECT',
+      actorId: approverId,
+    });
     return updated;
   }
 

@@ -2577,7 +2577,11 @@ export class AttendanceService implements OnModuleInit {
       }
 
       const txResult = await this.prisma.$transaction(tx);
-      void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId);
+      void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId, {
+        action: 'APPROVE',
+        actorId: approverId,
+        reason: resolutionNote ?? null,
+      });
       return txResult;
     }
 
@@ -2672,7 +2676,11 @@ export class AttendanceService implements OnModuleInit {
         },
       }),
     ]);
-    void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId);
+    void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId, {
+      action: 'APPROVE',
+      actorId: approverId,
+      reason: resolutionNote ?? null,
+    });
     return txResult;
   }
 
@@ -2708,7 +2716,11 @@ export class AttendanceService implements OnModuleInit {
         },
       }),
     ]);
-    void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId);
+    void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId, {
+      action: 'REJECT',
+      actorId: approverId,
+      reason: resolutionNote ?? null,
+    });
     return txResult;
   }
 

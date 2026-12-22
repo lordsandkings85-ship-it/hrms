@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class RequestOtpDto {
   @IsEmail()
@@ -158,6 +158,65 @@ export class AdminTestLeaveEmailDto {
   @IsString()
   @MaxLength(100)
   employeeId?: string;
+}
+
+export class UpdateManagementReplyConfigDto {
+  @IsOptional()
+  @IsEmail()
+  fromEmail?: string;
+
+  @IsOptional()
+  @IsIn(['AUTO', 'RESEND', 'SMTP'])
+  transportMode?: 'AUTO' | 'RESEND' | 'SMTP';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  resendApiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  smtpHost?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  smtpPort?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  smtpSecure?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(254)
+  smtpUser?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  smtpPass?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  clearConfig?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  applyToAllCompanies?: boolean;
+}
+
+export class TestReplyEmailDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  employeeId?: string;
+
+  @IsOptional()
+  @IsEmail()
+  toEmail?: string;
 }
 
 export class ConfirmRequestActionDto {

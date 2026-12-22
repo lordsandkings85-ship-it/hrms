@@ -328,18 +328,18 @@ export class LeaveService implements OnModuleInit {
     }
 
     // Build AttendanceLog entries for each approved day (so payroll won't charge LOP)
-    const onLeaveLogs: any[] = [];
+    const onLeaveLogs: { employeeId: string; date: Date; status: string; method: string }[] = [];
     if (days > 0) {
       const d = new Date(req.startDate);
       const end = new Date(req.endDate);
-      d.setHours(0, 0, 0, 0);
-      end.setHours(0, 0, 0, 0);
+      d.setUTCHours(0, 0, 0, 0);
+      end.setUTCHours(0, 0, 0, 0);
       while (d <= end) {
-        if (d.getDay() !== 0) {
+        if (d.getUTCDay() !== 0) {
           // Skip dates that fall on a company holiday
           const isHoliday = holidays.some((h) => {
             const hd = new Date(h.date);
-            hd.setHours(0, 0, 0, 0);
+            hd.setUTCHours(0, 0, 0, 0);
             return hd.getTime() === d.getTime();
           });
           if (!isHoliday) {
@@ -351,13 +351,14 @@ export class LeaveService implements OnModuleInit {
             });
           }
         }
-        d.setDate(d.getDate() + 1);
+        d.setUTCDate(d.getUTCDate() + 1);
       }
     }
 
     // Rule 4 — monthly ledger sync for monthly-allocated leave types
-    const year = req.startDate.getFullYear();
-    const month = req.startDate.getMonth() + 1;
+    const targetCompanyId = req.employee.companyId || companyId;
+    const year = req.startDate.getUTCFullYear();
+    const month = req.startDate.getUTCMonth() + 1;
     const monthlyActive = await this.hasMonthlyBalance(req.employeeId, req.leaveTypeId, year);
     const reservedDays = isHalfDayCount(req.startDate, req.endDate, req.isHalfDay);
 
@@ -368,14 +369,14 @@ export class LeaveService implements OnModuleInit {
             employeeId_leaveTypeId_year: {
               employeeId: req.employeeId,
               leaveTypeId: req.leaveTypeId,
-              year: req.startDate.getFullYear(),
+              year,
             },
           },
           update: { used: { increment: days } },
           create: {
             employeeId: req.employeeId,
             leaveTypeId: req.leaveTypeId,
-            year: req.startDate.getFullYear(),
+            year,
             allotted: 0,
             used: days,
           },
@@ -386,10 +387,10 @@ export class LeaveService implements OnModuleInit {
         });
         await tx.leaveTransaction.create({
           data: {
-            companyId,
+            companyId: targetCompanyId,
             employeeId: req.employeeId,
             leaveTypeId: req.leaveTypeId,
-            year: req.startDate.getFullYear(),
+            year,
             type: 'LEAVE_TAKEN',
             amount: days,
             reason: `Approved ${days} day(s) of leave`,
@@ -397,18 +398,49 @@ export class LeaveService implements OnModuleInit {
             leaveRequestId: id,
           },
         });
+
         if (onLeaveLogs.length > 0) {
-          await tx.attendanceLog.createMany({ data: onLeaveLogs });
+          // Convert existing auto-marked 'absent' logs (without punches) to 'on_leave',
+          // skip days that already have punches or logs, and create missing dates safely.
+          const toCreate: typeof onLeaveLogs = [];
+          for (const entry of onLeaveLogs) {
+            const existing = await tx.attendanceLog.findUnique({
+              where: {
+                employeeId_date: {
+                  employeeId: entry.employeeId,
+                  date: entry.date,
+                },
+              },
+              select: { id: true, status: true, checkIn: true },
+            });
+            if (existing) {
+              if (!existing.checkIn && existing.status === 'absent') {
+                await tx.attendanceLog.update({
+                  where: { id: existing.id },
+                  data: { status: 'on_leave', method: 'leave_approved' },
+                });
+              }
+            } else {
+              toCreate.push(entry);
+            }
+          }
+          if (toCreate.length > 0) {
+            await tx.attendanceLog.createMany({ data: toCreate, skipDuplicates: true });
+          }
         }
+
         if (monthlyActive) {
-          await this.updateMonthlyBalanceTx(tx, companyId, req.employeeId, req.leaveTypeId, year, month, { pending: -reservedDays, taken: days });
+          await this.updateMonthlyBalanceTx(tx, targetCompanyId, req.employeeId, req.leaveTypeId, year, month, { pending: -reservedDays, taken: days });
         }
         return { id, status: 'approved' };
       },
       { timeout: 60000, maxWait: 20000 },
     ).then(async (res) => {
-      await this.notifyEmployeeLeaveDecision(companyId, req, id, 'approved');
-      void this.approvalMail?.invalidateTokensForRequest('LEAVE', id);
+      await this.notifyEmployeeLeaveDecision(targetCompanyId, req, id, 'approved');
+      void this.approvalMail?.invalidateTokensForRequest('LEAVE', id, {
+        action: 'APPROVE',
+        actorId: approverId,
+      });
       return res;
     });
   }
@@ -467,7 +499,10 @@ export class LeaveService implements OnModuleInit {
       { timeout: 60000, maxWait: 20000 },
     ).then(async (res) => {
       await this.notifyEmployeeLeaveDecision(targetCompanyId, req, id, 'rejected', rejectReason);
-      void this.approvalMail?.invalidateTokensForRequest('LEAVE', id);
+      void this.approvalMail?.invalidateTokensForRequest('LEAVE', id, {
+        action: 'APPROVE',
+        actorId: approverId,
+      });
       return res;
     });
   }

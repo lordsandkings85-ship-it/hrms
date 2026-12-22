@@ -14,10 +14,13 @@ import {
 import { EmailConnectionService } from '../services/email-connection.service';
 import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
 import { RequestApprovalEmailService } from '../services/request-approval-email.service';
+import { ManagementReplyMailerService } from '../services/management-reply-mailer.service';
 import {
   AdminDisconnectDto,
   AdminTestLeaveEmailDto,
+  TestReplyEmailDto,
   UpdateCompanyEmailSettingsDto,
+  UpdateManagementReplyConfigDto,
   UpdateOAuthAppCredentialsDto,
 } from '../dto/email-integration.dto';
 
@@ -29,6 +32,7 @@ export class AdminEmailIntegrationController {
     private connections: EmailConnectionService,
     private queue: EmailDeliveryQueueService,
     private requestApprovals: RequestApprovalEmailService,
+    private managementReply: ManagementReplyMailerService,
   ) {}
 
   @Get('settings')
@@ -43,9 +47,10 @@ export class AdminEmailIntegrationController {
     const fallbackGoogle = deriveBackendCallbackUri('GMAIL', proto, host);
     const fallbackMs = deriveBackendCallbackUri('MICROSOFT', proto, host);
 
-    const [bundle, oauthApps] = await Promise.all([
+    const [bundle, oauthApps, managementReply] = await Promise.all([
       this.connections.ensureCompanySettings(user.companyId),
       this.connections.getMaskedCompanyOAuthApps(user.companyId, fallbackGoogle, fallbackMs),
+      this.managementReply.getMaskedConfig(user.companyId),
     ]);
     const env = inspectEmailIntegrationEnv();
     return {
@@ -53,12 +58,15 @@ export class AdminEmailIntegrationController {
       settings: bundle.settings,
       defaultCcRecipients: bundle.defaultCc,
       oauthApps,
+      managementReply,
       providerReadiness: {
         resendConfigured: env.resendConfigured,
         gmailConfigured: oauthApps.google.configured,
         gmailSource: oauthApps.google.source,
         microsoftConfigured: oauthApps.microsoft.configured,
         microsoftSource: oauthApps.microsoft.source,
+        managementReplyConfigured: managementReply.configured,
+        managementReplySource: managementReply.effectiveSource,
         missingEnvKeys: env.missing,
       },
     };
@@ -263,6 +271,34 @@ export class AdminEmailIntegrationController {
       companyId: user.companyId,
       actorUserId: user.userId,
       employeeId: body?.employeeId,
+    });
+  }
+
+  @Put('management-reply')
+  @Permissions({ module: 'settings', action: 'edit' })
+  updateManagementReply(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateManagementReplyConfigDto,
+  ) {
+    return this.managementReply.saveConfig(
+      user.companyId,
+      user.userId,
+      dto,
+      Boolean(user.isSuperAdmin),
+    );
+  }
+
+  @Post('test-reply-email')
+  @Permissions({ module: 'settings', action: 'edit' })
+  sendTestReplyEmail(
+    @CurrentUser() user: AuthUser,
+    @Body() body?: TestReplyEmailDto,
+  ) {
+    return this.requestApprovals.sendTestReplyEmail({
+      companyId: user.companyId,
+      actorUserId: user.userId,
+      employeeId: body?.employeeId,
+      toEmail: body?.toEmail,
     });
   }
 }

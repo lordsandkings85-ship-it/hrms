@@ -1622,6 +1622,27 @@ export const adminEmailIntegrationApi = {
       method: 'POST',
       body: JSON.stringify(employeeId ? { employeeId } : {}),
     }),
+  updateManagementReply: (payload: {
+    fromEmail?: string;
+    transportMode?: 'AUTO' | 'RESEND' | 'SMTP';
+    resendApiKey?: string;
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecure?: boolean;
+    smtpUser?: string;
+    smtpPass?: string;
+    clearConfig?: boolean;
+    applyToAllCompanies?: boolean;
+  }) =>
+    api<any>('/admin/email-integration/management-reply', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  sendTestReplyEmail: (payload?: { employeeId?: string; toEmail?: string }) =>
+    api<any>('/admin/email-integration/test-reply-email', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 };
 
 

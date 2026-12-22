@@ -217,7 +217,14 @@ export class EmployeeServicesService implements OnModuleInit {
       }
     }
 
-    void this.approvalMail?.invalidateTokensForRequest('COMP_OFF', id);
+    if (status === 'approved' || status === 'rejected') {
+      void this.approvalMail?.invalidateTokensForRequest('COMP_OFF', id, {
+        action: status === 'approved' ? 'APPROVE' : 'REJECT',
+        actorId: approverId,
+      });
+    } else {
+      void this.approvalMail?.invalidateTokensForRequest('COMP_OFF', id);
+    }
     return compOff;
   }
 
@@ -281,7 +288,14 @@ export class EmployeeServicesService implements OnModuleInit {
       where: { id, companyId },
       data: { status, approvedBy: approverId },
     });
-    void this.approvalMail?.invalidateTokensForRequest('OVERTIME', id);
+    if (status === 'approved' || status === 'rejected') {
+      void this.approvalMail?.invalidateTokensForRequest('OVERTIME', id, {
+        action: status === 'approved' ? 'APPROVE' : 'REJECT',
+        actorId: approverId,
+      });
+    } else {
+      void this.approvalMail?.invalidateTokensForRequest('OVERTIME', id);
+    }
     if (!res.count) throw new NotFoundException('Overtime request not found');
     return this.prisma.overtimeRequest.findFirst({ where: { id, companyId } });
   }

@@ -100,7 +100,7 @@ export class PermissionRequestService implements OnModuleInit {
       approve: (requestId, companyId, approverId, note) =>
         this.approve(requestId, companyId, approverId, note),
       reject: (requestId, companyId, approverId, reason) =>
-        this.reject(requestId, companyId, approverId, reason),
+        this.reject(requestId, companyId, approverId, (reason || '').trim() || 'Rejected via email'),
     });
   }
 
@@ -587,7 +587,11 @@ export class PermissionRequestService implements OnModuleInit {
       'Permission approved',
       `Your permission request for ${req.date.toISOString().slice(0, 10)} (${req.fromTime}–${req.toTime}) was approved.`,
     );
-    void this.approvalMail?.invalidateTokensForRequest('PERMISSION', updated.id);
+    void this.approvalMail?.invalidateTokensForRequest('PERMISSION', updated.id, {
+      action: 'APPROVE',
+      actorId: userId,
+      reason: note ?? null,
+    });
 
     return updated;
   }
@@ -623,7 +627,11 @@ export class PermissionRequestService implements OnModuleInit {
       'Permission rejected',
       `Your permission request for ${req.date.toISOString().slice(0, 10)} (${req.fromTime}–${req.toTime}) was rejected.${rejectReason ? ` Reason: ${rejectReason}` : ''}`,
     );
-    void this.approvalMail?.invalidateTokensForRequest('PERMISSION', updated.id);
+    void this.approvalMail?.invalidateTokensForRequest('PERMISSION', updated.id, {
+      action: 'REJECT',
+      actorId: userId,
+      reason: rejectReason,
+    });
 
     return updated;
   }
