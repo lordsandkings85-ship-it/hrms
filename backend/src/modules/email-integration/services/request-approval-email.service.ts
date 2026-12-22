@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   OnModuleDestroy,
+  OnModuleInit,
   Optional,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -45,7 +46,7 @@ function deriveBackendBaseUrl(): string {
 }
 
 @Injectable()
-export class RequestApprovalEmailService implements OnModuleDestroy {
+export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RequestApprovalEmailService.name);
   private processing = false;
   private shuttingDown = false;
@@ -57,6 +58,70 @@ export class RequestApprovalEmailService implements OnModuleDestroy {
     private registry: ApprovalActionRegistryService,
     @Optional() private notifications?: NotificationsService,
   ) {}
+
+  onModuleInit() {
+    this.registry.register('TEST_LEAVE', {
+      getSummary: async (dispatchId) => {
+        const dispatch = await this.prisma.approvalEmailDispatch.findUnique({
+          where: { id: dispatchId },
+        });
+        if (!dispatch) return null;
+        const snap = (dispatch.payloadSnapshot || {}) as unknown as RequestApprovalEmailPayload & {
+          testDecisionStatus?: string;
+        };
+        return {
+          requestType: 'TEST_LEAVE',
+          requestId: dispatch.id,
+          companyId: dispatch.companyId,
+          employeeId: dispatch.employeeId,
+          employeeName: snap.employeeName || 'Employee',
+          employeeCode: snap.employeeCode || null,
+          department: snap.department || null,
+          companyName: snap.companyName || null,
+          status: snap.testDecisionStatus || 'pending',
+          title: snap.title || '[TEST] Leave Request',
+          summaryLine: snap.summaryLine || '[TEST] Leave Request',
+          details: Array.isArray(snap.details) ? snap.details : [],
+          reason: snap.reason || null,
+        };
+      },
+      approve: async (dispatchId) => {
+        const dispatch = await this.prisma.approvalEmailDispatch.findUnique({
+          where: { id: dispatchId },
+        });
+        if (!dispatch) return null;
+        const snap = (dispatch.payloadSnapshot || {}) as Record<string, any>;
+        await this.prisma.approvalEmailDispatch.update({
+          where: { id: dispatchId },
+          data: {
+            payloadSnapshot: {
+              ...snap,
+              testDecisionStatus: 'approved',
+            },
+          },
+        });
+        return { id: dispatchId, status: 'approved', testPreview: true };
+      },
+      reject: async (dispatchId, _companyId, _approverId, reason) => {
+        const dispatch = await this.prisma.approvalEmailDispatch.findUnique({
+          where: { id: dispatchId },
+        });
+        if (!dispatch) return null;
+        const snap = (dispatch.payloadSnapshot || {}) as Record<string, any>;
+        await this.prisma.approvalEmailDispatch.update({
+          where: { id: dispatchId },
+          data: {
+            payloadSnapshot: {
+              ...snap,
+              testDecisionStatus: 'rejected',
+              testRejectReason: reason,
+            },
+          },
+        });
+        return { id: dispatchId, status: 'rejected', testPreview: true };
+      },
+    });
+  }
 
   onModuleDestroy() {
     this.shuttingDown = true;
@@ -481,6 +546,14 @@ export class RequestApprovalEmailService implements OnModuleDestroy {
     if (!cleaned || cleaned.length > 256) {
       return { state: 'INVALID', message: 'Approval link token is missing or malformed.', frontendUrl };
     }
+    if (cleaned === 'sample-test-preview') {
+      return {
+        state: 'ALREADY_PROCESSED',
+        message:
+          'This earlier test email used a non-interactive preview link. Send a new Test Leave Mail (No CC) from Workora Settings to test live Accept / Reject actions.',
+        frontendUrl,
+      };
+    }
 
     const tokenHash = this.cryptoSvc.hashSecret(cleaned, TOKEN_HASH_CONTEXT);
     const token = await this.prisma.emailApprovalToken.findUnique({
@@ -902,35 +975,99 @@ export class RequestApprovalEmailService implements OnModuleDestroy {
     const companyName = emp.company?.displayName || emp.company?.name || 'Lords & Kings Group';
     const todayStr = new Date().toISOString().slice(0, 10);
     const baseUrl = deriveBackendBaseUrl();
-    const previewUrl = `${baseUrl}/api/v1/email-integration/request-actions/review?token=sample-test-preview`;
 
-    const rendered = renderRequestApprovalEmail(
-      {
-        requestType: 'LEAVE',
-        requestId: `test-leave-${Date.now()}`,
-        title: `[TEST] Casual Leave Request (${todayStr})`,
-        summaryLine: `[TEST] Casual Leave (${todayStr})`,
-        employeeName: empName,
-        employeeCode: emp.employeeCode,
-        department: emp.department?.name || null,
-        companyName,
-        submittedAtIso: new Date().toISOString(),
-        details: [
-          { label: 'Leave Type', value: 'Casual Leave (Paid) — TEST MAIL' },
-          { label: 'Dates', value: todayStr },
-          { label: 'Half Day', value: 'No' },
-          { label: 'CC Suppression', value: 'Test Only (Sent strictly to primary recipient, No CC)' },
-        ],
-        reason:
-          'Test Leave Request email sent strictly to hello@lordsandkingsagro.com without CC recipients (no leave record was created).',
-      },
-      {
+    const payload: RequestApprovalEmailPayload & { testDecisionStatus: string } = {
+      requestType: 'TEST_LEAVE',
+      requestId: `test-leave-${Date.now()}`,
+      title: `[TEST] Casual Leave Request (${todayStr})`,
+      summaryLine: `[TEST] Casual Leave (${todayStr})`,
+      employeeName: empName,
+      employeeCode: emp.employeeCode,
+      department: emp.department?.name || null,
+      companyName,
+      submittedAtIso: new Date().toISOString(),
+      details: [
+        { label: 'Leave Type', value: 'Casual Leave (Paid) — TEST MAIL' },
+        { label: 'Dates', value: todayStr },
+        { label: 'Half Day', value: 'No' },
+        { label: 'CC Suppression', value: 'Test Only (Sent strictly to primary recipient, No CC)' },
+      ],
+      reason:
+        'Test Leave Request email sent strictly to hello@lordsandkingsagro.com without CC recipients (no HR leave balance is modified).',
+      testDecisionStatus: 'pending',
+    };
+
+    const previewRendered = renderRequestApprovalEmail(payload, {
+      authenticatedSender: email,
+      approveUrl: 'https://placeholder.local/approve',
+      rejectUrl: 'https://placeholder.local/reject',
+      primaryToEmail: FIXED_PRIMARY_TO_EMAIL,
+    });
+
+    const dispatch = await this.prisma.approvalEmailDispatch.create({
+      data: {
+        companyId: conn.companyId,
+        employeeId: emp.id,
+        requestType: 'TEST_LEAVE',
+        requestId: payload.requestId,
+        connectionId: conn.id,
+        provider,
         authenticatedSender: email,
-        approveUrl: previewUrl,
-        rejectUrl: previewUrl,
-        primaryToEmail: FIXED_PRIMARY_TO_EMAIL,
+        toRecipients: FIXED_PRIMARY_TO_EMAIL,
+        ccRecipients: '',
+        subject: previewRendered.subject.slice(0, 190),
+        payloadSnapshot: payload as any,
+        idempotencyKey: `test-leave:${emp.id}:${Date.now()}`,
+        status: 'PROCESSING',
+        attemptCount: 1,
       },
-    );
+    });
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ACTION_TOKEN_TTL_DAYS * 86_400_000);
+    const rawApprove = this.cryptoSvc.randomToken(32);
+    const rawReject = this.cryptoSvc.randomToken(32);
+    const approveHash = this.cryptoSvc.hashSecret(rawApprove, TOKEN_HASH_CONTEXT);
+    const rejectHash = this.cryptoSvc.hashSecret(rawReject, TOKEN_HASH_CONTEXT);
+
+    await this.prisma.$transaction([
+      this.prisma.emailApprovalToken.create({
+        data: {
+          dispatchId: dispatch.id,
+          companyId: conn.companyId,
+          employeeId: emp.id,
+          requestType: 'TEST_LEAVE',
+          requestId: dispatch.id,
+          action: 'APPROVE',
+          tokenHash: approveHash,
+          recipientEmail: FIXED_PRIMARY_TO_EMAIL,
+          expiresAt,
+        },
+      }),
+      this.prisma.emailApprovalToken.create({
+        data: {
+          dispatchId: dispatch.id,
+          companyId: conn.companyId,
+          employeeId: emp.id,
+          requestType: 'TEST_LEAVE',
+          requestId: dispatch.id,
+          action: 'REJECT',
+          tokenHash: rejectHash,
+          recipientEmail: FIXED_PRIMARY_TO_EMAIL,
+          expiresAt,
+        },
+      }),
+    ]);
+
+    const approveUrl = `${baseUrl}/api/v1/email-integration/request-actions/review?token=${encodeURIComponent(rawApprove)}`;
+    const rejectUrl = `${baseUrl}/api/v1/email-integration/request-actions/review?token=${encodeURIComponent(rawReject)}`;
+
+    const rendered = renderRequestApprovalEmail(payload, {
+      authenticatedSender: email,
+      approveUrl,
+      rejectUrl,
+      primaryToEmail: FIXED_PRIMARY_TO_EMAIL,
+    });
 
     const adapter = this.connections.getAdapter(provider);
     const sendRes = await adapter.sendMessage({
@@ -944,10 +1081,20 @@ export class RequestApprovalEmailService implements OnModuleDestroy {
       text: rendered.text,
     });
 
+    const sentNow = new Date();
     await this.prisma.$transaction([
+      this.prisma.approvalEmailDispatch.update({
+        where: { id: dispatch.id },
+        data: {
+          status: sendRes.deliveryStage,
+          providerMessageId: sendRes.providerMessageId,
+          acceptedAt: sentNow,
+          sentAt: sendRes.deliveryStage === 'SENT' ? sentNow : null,
+        },
+      }),
       this.prisma.employeeEmailConnection.update({
         where: { id: conn.id },
-        data: { lastUsedAt: new Date() },
+        data: { lastUsedAt: sentNow },
       }),
       this.prisma.emailAuditLog.create({
         data: {
@@ -956,7 +1103,8 @@ export class RequestApprovalEmailService implements OnModuleDestroy {
           employeeId: emp.id,
           action: 'REQUEST_APPROVAL_TEST_EMAIL_SENT',
           metadata: {
-            requestType: 'LEAVE',
+            requestType: 'TEST_LEAVE',
+            dispatchId: dispatch.id,
             from: email,
             to: [FIXED_PRIMARY_TO_EMAIL],
             cc: [],

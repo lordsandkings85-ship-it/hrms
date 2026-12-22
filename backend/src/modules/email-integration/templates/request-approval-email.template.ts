@@ -25,6 +25,7 @@ function escapeHtml(raw: string | null | undefined): string {
 
 export const REQUEST_TYPE_LABELS: Record<ApprovalRequestType, string> = {
   LEAVE: 'Leave Request',
+  TEST_LEAVE: 'Leave Request (Test)',
   PERMISSION: 'Permission Request',
   REGULARIZATION: 'Attendance Regularization',
   SHIFT_CHANGE: 'Shift Change Request',

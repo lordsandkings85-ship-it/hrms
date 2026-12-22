@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 export type ApprovalRequestType =
   | 'LEAVE'
+  | 'TEST_LEAVE'
   | 'PERMISSION'
   | 'REGULARIZATION'
   | 'SHIFT_CHANGE'

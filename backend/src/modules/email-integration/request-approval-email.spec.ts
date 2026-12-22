@@ -296,14 +296,17 @@ describe('RequestApprovalEmailService & Templates', () => {
     expect(rejectMock).not.toHaveBeenCalled();
   });
 
-  it('sends [TEST] Leave email strictly to hello@lordsandkingsagro.com with zero CC recipients', async () => {
+  it('sends [TEST] Leave email strictly to hello@lordsandkingsagro.com with zero CC recipients and working Accept/Reject tokens', async () => {
     const sendMessageMock = jest.fn().mockResolvedValue({
       providerMessageId: 'test-leave-msg-1',
       deliveryStage: 'SENT',
     });
+    const tokenRows: any[] = [];
+    let dispatchRow: any = null;
     const prisma: any = {
       user: {
         findUnique: jest.fn().mockResolvedValue({ isSuperAdmin: false, role: { isSystem: false, name: 'Admin' } }),
+        findFirst: jest.fn().mockResolvedValue({ id: 'admin-1' }),
       },
       employeeEmailConnection: {
         findFirst: jest.fn().mockResolvedValue({
@@ -325,6 +328,48 @@ describe('RequestApprovalEmailService & Templates', () => {
         }),
         update: jest.fn().mockResolvedValue({}),
       },
+      approvalEmailDispatch: {
+        create: jest.fn().mockImplementation(async ({ data }) => {
+          dispatchRow = { id: 'disp-test-1', ...data };
+          return dispatchRow;
+        }),
+        findUnique: jest.fn().mockImplementation(async ({ where }) =>
+          dispatchRow && dispatchRow.id === where.id ? dispatchRow : null,
+        ),
+        update: jest.fn().mockImplementation(async ({ data }) => {
+          Object.assign(dispatchRow, data);
+          return dispatchRow;
+        }),
+      },
+      emailApprovalToken: {
+        create: jest.fn().mockImplementation(async ({ data }) => {
+          const row = { id: `tok-${tokenRows.length + 1}`, consumedAt: null, invalidatedAt: null, ...data };
+          tokenRows.push(row);
+          return row;
+        }),
+        findUnique: jest.fn().mockImplementation(async ({ where }) => {
+          const found = tokenRows.find((t) => t.tokenHash === where.tokenHash);
+          return found ? { ...found, dispatch: dispatchRow } : null;
+        }),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
+          let count = 0;
+          for (const t of tokenRows) {
+            if (where.id && typeof where.id === 'string' && t.id !== where.id) continue;
+            if (where.id?.not && t.id === where.id.not) continue;
+            if (where.requestId && t.requestId !== where.requestId) continue;
+            if (where.consumedAt === null && t.consumedAt !== null) continue;
+            if (where.invalidatedAt === null && t.invalidatedAt !== null) continue;
+            Object.assign(t, data);
+            count++;
+          }
+          return { count };
+        }),
+        update: jest.fn().mockImplementation(async ({ where, data }) => {
+          const found = tokenRows.find((t) => t.id === where.id);
+          if (found) Object.assign(found, data);
+          return found;
+        }),
+      },
       emailAuditLog: {
         create: jest.fn().mockResolvedValue({}),
       },
@@ -345,6 +390,7 @@ describe('RequestApprovalEmailService & Templates', () => {
       new TokenCryptoService(),
       new ApprovalActionRegistryService(),
     );
+    svc.onModuleInit();
 
     const out = await svc.sendTestLeaveEmail({
       companyId: 'co-1',
@@ -355,7 +401,20 @@ describe('RequestApprovalEmailService & Templates', () => {
     expect(out.to).toEqual(['hello@lordsandkingsagro.com']);
     expect(out.cc).toEqual([]);
     expect(sendMessageMock).toHaveBeenCalledTimes(1);
-    expect(sendMessageMock.mock.calls[0][0].to).toEqual(['hello@lordsandkingsagro.com']);
-    expect(sendMessageMock.mock.calls[0][0].cc).toEqual([]);
+    const sent = sendMessageMock.mock.calls[0][0];
+    expect(sent.to).toEqual(['hello@lordsandkingsagro.com']);
+    expect(sent.cc).toEqual([]);
+
+    const approveMatch = /review\?token=([^"&\s]+)/.exec(sent.text.split('Accept Request: ')[1]);
+    expect(approveMatch?.[1]).toBeTruthy();
+    const rawApprove = decodeURIComponent(approveMatch![1]);
+
+    const review = await svc.reviewActionToken(rawApprove);
+    expect(review.state).toBe('VALID');
+    expect(review.action).toBe('APPROVE');
+
+    const confirm = await svc.confirmActionToken(rawApprove, 'Test approve OK');
+    expect(confirm.ok).toBe(true);
+    expect(confirm.summary?.status).toBe('approved');
   });
 });
