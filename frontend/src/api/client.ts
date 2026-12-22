@@ -1598,6 +1598,20 @@ export const adminEmailIntegrationApi = {
   },
   retryDeliveryLog: (id: string) =>
     api<any>(`/admin/email-integration/delivery-logs/${id}/retry`, { method: 'POST' }),
+  listRequestDispatches: (
+    params: { requestType?: string; status?: string; page?: number; pageSize?: number } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.requestType) qs.set('requestType', params.requestType);
+    if (params.status) qs.set('status', params.status);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    return api<{ items: any[]; total: number; page: number; pageSize: number }>(
+      `/admin/email-integration/request-dispatches?${qs.toString()}`,
+    );
+  },
+  retryRequestDispatch: (id: string) =>
+    api<any>(`/admin/email-integration/request-dispatches/${id}/retry`, { method: 'POST' }),
 };
 
 

@@ -208,6 +208,7 @@ model EmployeeEmailConnection {
   company                Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   employee               Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   deliveryLogs           EmailDeliveryLog[]
+  approvalDispatches     ApprovalEmailDispatch[]
 
   @@index([companyId, status])
   @@index([normalizedEmail])
@@ -252,9 +253,10 @@ model OAuthStateChallenge {
 }
 
 model CompanyEmailIntegrationSettings {
-  id                      String   @id @default(uuid())
-  companyId               String   @unique
-  autoSendEnabled         Boolean  @default(true)
+  id                        String   @id @default(uuid())
+  companyId                 String   @unique
+  autoSendEnabled           Boolean  @default(true)
+  sendRequestApprovalEmails Boolean  @default(true)
   employeeCanEditCc       Boolean  @default(true)
   requireConnectedMailbox Boolean  @default(false)
   requireOtpVerification  Boolean  @default(false)
@@ -366,6 +368,64 @@ model EmailAuditLog {
 
   @@index([companyId, createdAt])
   @@index([employeeId, createdAt])
+}
+
+model ApprovalEmailDispatch {
+  id                  String                   @id @default(uuid())
+  companyId           String
+  employeeId          String
+  requestType         String                   // LEAVE | PERMISSION | REGULARIZATION | SHIFT_CHANGE | COMP_OFF | OVERTIME
+  requestId           String
+  connectionId        String?
+  provider            String                   @default("NONE") // GMAIL | MICROSOFT | NONE
+  authenticatedSender String?
+  toRecipients        String                   @db.Text
+  ccRecipients        String                   @db.Text
+  subject             String
+  payloadSnapshot     Json
+  providerMessageId   String?
+  idempotencyKey      String                   @unique
+  status              String                   @default("PENDING") // PENDING | PROCESSING | ACCEPTED_BY_PROVIDER | SENT | RETRYING | FAILED | SKIPPED | CANCELLED
+  attemptCount        Int                      @default(0)
+  nextRetryAt         DateTime?
+  lastErrorCode       String?
+  safeErrorMessage    String?                  @db.Text
+  acceptedAt          DateTime?
+  sentAt              DateTime?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  company             Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee            Employee                 @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  connection          EmployeeEmailConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  tokens              EmailApprovalToken[]
+
+  @@index([companyId, requestType, createdAt])
+  @@index([requestType, requestId])
+  @@index([status, nextRetryAt])
+}
+
+model EmailApprovalToken {
+  id             String                @id @default(uuid())
+  dispatchId     String
+  companyId      String
+  employeeId     String
+  requestType    String
+  requestId      String
+  action         String                // APPROVE | REJECT
+  tokenHash      String                @unique
+  recipientEmail String
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  invalidatedAt  DateTime?
+  decisionNote   String?               @db.Text
+  actedByUserId  String?
+  createdAt      DateTime              @default(now())
+  dispatch       ApprovalEmailDispatch @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee       Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([requestType, requestId, consumedAt, invalidatedAt])
+  @@index([companyId, createdAt])
 }
 
 model PermissionRequest {
@@ -610,6 +670,8 @@ model Company {
   dailyCheckoutReports           DailyCheckoutReport[]
   emailDeliveryLogs              EmailDeliveryLog[]
   emailAuditLogs                 EmailAuditLog[]
+  approvalEmailDispatches        ApprovalEmailDispatch[]
+  emailApprovalTokens            EmailApprovalToken[]
 }
 
 model CourseEnrollment {
@@ -765,6 +827,8 @@ model Employee {
   dailyCheckoutReports    DailyCheckoutReport[]
   emailDeliveryLogs       EmailDeliveryLog[]
   emailAuditLogs          EmailAuditLog[]
+  approvalEmailDispatches ApprovalEmailDispatch[]
+  emailApprovalTokens     EmailApprovalToken[]
 
   @@unique([companyId, employeeCode])
   @@index([companyId, status])

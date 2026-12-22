@@ -1,6 +1,8 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
+import { ApprovalActionRegistryService } from '../../email-integration/services/approval-action-registry.service';
+import { RequestApprovalEmailService } from '../../email-integration/services/request-approval-email.service';
 
 function tzOffsetMs(timeZone: string, date: Date): number {
   const dtf = new Intl.DateTimeFormat('en-US', {
@@ -25,8 +27,67 @@ function zonedDateTime(timeZone: string, y: number, m: number, d: number, h: num
 }
 
 @Injectable()
-export class ShiftsService {
-  constructor(private prisma: PrismaService) {}
+export class ShiftsService implements OnModuleInit {
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly approvalRegistry?: ApprovalActionRegistryService,
+    @Optional() private readonly approvalMail?: RequestApprovalEmailService,
+  ) {}
+
+  onModuleInit() {
+    this.approvalRegistry?.register('SHIFT_CHANGE', {
+      getSummary: async (requestId) => {
+        const req = await this.prisma.shiftChangeRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            shift: { select: { name: true, startTime: true, endTime: true } },
+            requestedShift: { select: { name: true, startTime: true, endTime: true } },
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        });
+        if (!req || !req.employee) return null;
+        const empName = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Employee';
+        const effStr = req.effectiveFrom.toISOString().slice(0, 10);
+        const curLabel = req.shift ? `${req.shift.name} (${req.shift.startTime}–${req.shift.endTime})` : 'Current Shift';
+        const reqLabel = req.requestedShift
+          ? `${req.requestedShift.name} (${req.requestedShift.startTime}–${req.requestedShift.endTime})`
+          : req.requestedShiftId;
+        return {
+          requestType: 'SHIFT_CHANGE',
+          requestId: req.id,
+          companyId: req.companyId || req.employee.companyId,
+          employeeId: req.employee.id,
+          employeeName: empName,
+          employeeCode: req.employee.employeeCode,
+          department: req.employee.department?.name || null,
+          companyName: req.employee.company?.displayName || req.employee.company?.name || null,
+          status: req.status,
+          title: `Shift Change (${req.requestedShift?.name || 'New Shift'} from ${effStr})`,
+          summaryLine: `${req.requestedShift?.name || 'Shift Change'} (${effStr})`,
+          details: [
+            { label: 'Effective From', value: effStr },
+            { label: 'Current Shift', value: curLabel },
+            { label: 'Requested Shift', value: reqLabel },
+          ],
+          reason: req.reason,
+        };
+      },
+      approve: (requestId, companyId, approverId) =>
+        this.approveChangeRequest(requestId, companyId, approverId),
+      reject: (requestId, companyId, approverId) =>
+        this.rejectChangeRequest(requestId, companyId, approverId),
+    });
+  }
 
   async list(companyId: string, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
@@ -292,7 +353,7 @@ export class ShiftsService {
     if (!employee) throw new NotFoundException('Employee not found');
 
     const targetCompanyId = employee.companyId || companyId;
-    return this.prisma.shiftChangeRequest.create({
+    const created = await this.prisma.shiftChangeRequest.create({
       data: {
         companyId: targetCompanyId,
         employeeId: body.employeeId,
@@ -302,6 +363,25 @@ export class ShiftsService {
         effectiveFrom: new Date(body.effectiveFrom),
       },
     });
+
+    if (this.approvalMail) {
+      const effStr = created.effectiveFrom.toISOString().slice(0, 10);
+      void this.approvalMail.enqueueApprovalRequest({
+        companyId: targetCompanyId,
+        employeeId: employee.id,
+        requestType: 'SHIFT_CHANGE',
+        requestId: created.id,
+        title: `Shift Change (${shift.name} from ${effStr})`,
+        summaryLine: `${shift.name} (${effStr})`,
+        details: [
+          { label: 'Effective From', value: effStr },
+          { label: 'Requested Shift', value: `${shift.name} (${shift.startTime}–${shift.endTime})` },
+        ],
+        reason: body.reason || null,
+      });
+    }
+
+    return created;
   }
 
   async listChangeRequests(companyId: string, userId?: string) {
@@ -342,6 +422,7 @@ export class ShiftsService {
         data: { shiftId: req.requestedShiftId, employeeId: req.employeeId, effectiveFrom: req.effectiveFrom },
       }),
     ]);
+    void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id);
     return req;
   }
 
@@ -351,10 +432,12 @@ export class ShiftsService {
       where: groupWide ? { id } : { id, companyId },
     });
     if (!req) throw new NotFoundException('Shift change request not found');
-    return this.prisma.shiftChangeRequest.update({
+    const updated = await this.prisma.shiftChangeRequest.update({
       where: { id },
       data: { status: 'rejected', approvedBy: approverId },
     });
+    void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id);
+    return updated;
   }
 
   async generateDepartmentRoster(

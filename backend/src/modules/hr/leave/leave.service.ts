@@ -1,15 +1,71 @@
 
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
+import { ApprovalActionRegistryService } from '../../email-integration/services/approval-action-registry.service';
+import { RequestApprovalEmailService } from '../../email-integration/services/request-approval-email.service';
 
 @Injectable()
-export class LeaveService {
+export class LeaveService implements OnModuleInit {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    @Optional() private readonly approvalRegistry?: ApprovalActionRegistryService,
+    @Optional() private readonly approvalMail?: RequestApprovalEmailService,
   ) {}
+
+  onModuleInit() {
+    this.approvalRegistry?.register('LEAVE', {
+      getSummary: async (requestId) => {
+        const req = await this.prisma.leaveRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            leaveType: { select: { name: true, paid: true } },
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        });
+        if (!req || !req.employee) return null;
+        const empName = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Employee';
+        const fromStr = req.startDate.toISOString().slice(0, 10);
+        const toStr = req.endDate.toISOString().slice(0, 10);
+        const range = fromStr === toStr ? fromStr : `${fromStr} to ${toStr}`;
+        return {
+          requestType: 'LEAVE',
+          requestId: req.id,
+          companyId: req.employee.companyId,
+          employeeId: req.employee.id,
+          employeeName: empName,
+          employeeCode: req.employee.employeeCode,
+          department: req.employee.department?.name || null,
+          companyName: req.employee.company?.displayName || req.employee.company?.name || null,
+          status: req.status,
+          title: `${req.leaveType?.name || 'Leave'} Request (${range})`,
+          summaryLine: `${req.leaveType?.name || 'Leave'} (${range})`,
+          details: [
+            { label: 'Leave Type', value: `${req.leaveType?.name || 'Leave'}${req.leaveType?.paid ? ' (Paid)' : ' (Unpaid)'}` },
+            { label: 'Dates', value: range },
+            { label: 'Half Day', value: req.isHalfDay ? 'Yes' : 'No' },
+          ],
+          reason: req.reason,
+        };
+      },
+      approve: (requestId, companyId, approverId) =>
+        this.approve(requestId, companyId, approverId),
+      reject: (requestId, companyId, approverId, reason) =>
+        this.reject(requestId, companyId, approverId, reason),
+    });
+  }
 
   async listTypes(companyId: string, userId?: string) {
     const groupWide = userId ? await isGroupWideUser(this.prisma, userId) : false;
@@ -144,6 +200,7 @@ export class LeaveService {
         { timeout: 60000, maxWait: 20000 },
       );
       void this.notifyLeaveApplied(targetCompanyId, employee, type.name, start, new Date(endDate), request.id);
+      void this.enqueueLeaveApprovalMail(targetCompanyId, employee, type.name, type.paid, start, new Date(endDate), isHalfDay, reason, request.id);
       return request;
     }
 
@@ -158,7 +215,39 @@ export class LeaveService {
       },
     });
     void this.notifyLeaveApplied(targetCompanyId, employee, type.name, new Date(startDate), new Date(endDate), created.id);
+    void this.enqueueLeaveApprovalMail(targetCompanyId, employee, type.name, type.paid, new Date(startDate), new Date(endDate), isHalfDay, reason, created.id);
     return created;
+  }
+
+  private async enqueueLeaveApprovalMail(
+    companyId: string,
+    employee: { id: string; firstName?: string; lastName?: string },
+    leaveTypeName: string,
+    isPaid: boolean,
+    startDate: Date,
+    endDate: Date,
+    isHalfDay: boolean,
+    reason: string | undefined,
+    requestId: string,
+  ) {
+    if (!this.approvalMail) return;
+    const fromStr = startDate.toISOString().slice(0, 10);
+    const toStr = endDate.toISOString().slice(0, 10);
+    const range = fromStr === toStr ? fromStr : `${fromStr} to ${toStr}`;
+    await this.approvalMail.enqueueApprovalRequest({
+      companyId,
+      employeeId: employee.id,
+      requestType: 'LEAVE',
+      requestId,
+      title: `${leaveTypeName} Request (${range})`,
+      summaryLine: `${leaveTypeName} (${range})`,
+      details: [
+        { label: 'Leave Type', value: `${leaveTypeName}${isPaid ? ' (Paid)' : ' (Unpaid)'}` },
+        { label: 'Dates', value: range },
+        { label: 'Half Day', value: isHalfDay ? 'Yes' : 'No' },
+      ],
+      reason: reason || null,
+    });
   }
 
   private async notifyLeaveApplied(
@@ -319,6 +408,7 @@ export class LeaveService {
       { timeout: 60000, maxWait: 20000 },
     ).then(async (res) => {
       await this.notifyEmployeeLeaveDecision(companyId, req, id, 'approved');
+      void this.approvalMail?.invalidateTokensForRequest('LEAVE', id);
       return res;
     });
   }
@@ -328,6 +418,7 @@ export class LeaveService {
     req: { employee: { id: string; firstName?: string; lastName?: string } },
     requestId: string,
     decision: 'approved' | 'rejected',
+    note?: string,
   ) {
     try {
       const name = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Your request';
@@ -335,7 +426,7 @@ export class LeaveService {
         companyId,
         type: 'LEAVE',
         title: `Your leave request was ${decision}`,
-        message: name,
+        message: note ? `${name} — Reason: ${note}` : name,
         referenceType: 'LEAVE_REQUEST',
         referenceId: requestId,
         employeeId: req.employee.id,
@@ -345,7 +436,7 @@ export class LeaveService {
     }
   }
 
-  async reject(id: string, companyId: string, approverId: string) {
+  async reject(id: string, companyId: string, approverId: string, rejectReason?: string) {
     const groupWide = await isGroupWideUser(this.prisma, approverId);
     const req = await this.prisma.leaveRequest.findUnique({
       where: { id },
@@ -375,7 +466,8 @@ export class LeaveService {
       },
       { timeout: 60000, maxWait: 20000 },
     ).then(async (res) => {
-      await this.notifyEmployeeLeaveDecision(targetCompanyId, req, id, 'rejected');
+      await this.notifyEmployeeLeaveDecision(targetCompanyId, req, id, 'rejected', rejectReason);
+      void this.approvalMail?.invalidateTokensForRequest('LEAVE', id);
       return res;
     });
   }

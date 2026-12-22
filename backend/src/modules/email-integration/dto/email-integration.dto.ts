@@ -37,6 +37,10 @@ export class UpdateCompanyEmailSettingsDto {
 
   @IsOptional()
   @IsBoolean()
+  sendRequestApprovalEmails?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   employeeCanEditCc?: boolean;
 
   @IsOptional()

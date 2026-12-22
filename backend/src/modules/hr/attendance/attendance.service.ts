@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { getGroupParentCompanyIds, holidayCompanyFilter, isGroupWideUser } from '../../../utils/group-access.util';
@@ -12,6 +12,8 @@ import {
 import { computeShiftExtraMinutes, getApprovedPermissionMinutesForLog } from './extra-hours.util';
 import { DailyWorkReportMailerService, parseEmailList, validateEmailList } from './daily-work-report-mailer.service';
 import { EmailDeliveryQueueService } from '../../email-integration/services/email-delivery-queue.service';
+import { ApprovalActionRegistryService } from '../../email-integration/services/approval-action-registry.service';
+import { RequestApprovalEmailService } from '../../email-integration/services/request-approval-email.service';
 
 /** Haversine formula — returns distance in metres between two GPS points */
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -138,13 +140,75 @@ function zonedWallClock(timeZone: string, date: Date) {
 }
 
 @Injectable()
-export class AttendanceService {
+export class AttendanceService implements OnModuleInit {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
     @Optional() private readonly dailyReportMailer?: DailyWorkReportMailerService,
     @Optional() private readonly emailDeliveryQueue?: EmailDeliveryQueueService,
+    @Optional() private readonly approvalRegistry?: ApprovalActionRegistryService,
+    @Optional() private readonly approvalMail?: RequestApprovalEmailService,
   ) {}
+
+  onModuleInit() {
+    this.approvalRegistry?.register('REGULARIZATION', {
+      getSummary: async (requestId) => {
+        const req = await this.prisma.regularizationRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            attendanceLog: { select: { date: true, checkIn: true, checkOut: true } },
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true, timezone: true } },
+              },
+            },
+          },
+        });
+        if (!req || !req.employee) return null;
+        const empName = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Employee';
+        const tz = req.employee.company?.timezone || 'UTC';
+        const fmt = (d?: Date | null) =>
+          d
+            ? d.toLocaleTimeString('en-US', {
+                timeZone: tz,
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : '--';
+        const dateStr = req.attendanceLog?.date ? req.attendanceLog.date.toISOString().slice(0, 10) : '--';
+        return {
+          requestType: 'REGULARIZATION',
+          requestId: req.id,
+          companyId: req.employee.companyId,
+          employeeId: req.employee.id,
+          employeeName: empName,
+          employeeCode: req.employee.employeeCode,
+          department: req.employee.department?.name || null,
+          companyName: req.employee.company?.displayName || req.employee.company?.name || null,
+          status: req.status,
+          title: `Attendance Regularization (${dateStr})`,
+          summaryLine: `${dateStr} (${req.type === 'full_day' ? 'Full-Day' : 'Punch Correction'})`,
+          details: [
+            { label: 'Attendance Date', value: dateStr },
+            { label: 'Request Kind', value: req.type === 'full_day' ? 'Full-Day Correction' : 'Time Correction' },
+            { label: 'Requested In', value: fmt(req.requestedCheckIn) },
+            { label: 'Requested Out', value: fmt(req.requestedCheckOut) },
+          ],
+          reason: req.reason,
+        };
+      },
+      approve: (requestId, companyId, approverId, note) =>
+        this.approveRegularization(requestId, companyId, approverId, note),
+      reject: (requestId, companyId, approverId, reason) =>
+        this.rejectRegularization(requestId, companyId, approverId, reason),
+    });
+  }
 
   /** Resolve the current shift assignment (respecting effectiveFrom/effectiveTo) for an employee on a given date */
   private async resolveShiftContext(companyId: string, employeeId: string, date: Date) {
@@ -2406,6 +2470,33 @@ export class AttendanceService {
       // Best-effort
     }
 
+    if (this.approvalMail) {
+      const fmt = (d?: Date | null) =>
+        d
+          ? d.toLocaleTimeString('en-US', {
+              timeZone: tz,
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '--';
+      const dateStr = log.date ? log.date.toISOString().slice(0, 10) : '--';
+      void this.approvalMail.enqueueApprovalRequest({
+        companyId: targetCompanyId,
+        employeeId: employee.id,
+        requestType: 'REGULARIZATION',
+        requestId: req.id,
+        title: `Attendance Regularization (${dateStr})`,
+        summaryLine: `${dateStr} (${type === 'full_day' ? 'Full-Day' : 'Punch Correction'})`,
+        details: [
+          { label: 'Attendance Date', value: dateStr },
+          { label: 'Request Kind', value: type === 'full_day' ? 'Full-Day Correction' : 'Time Correction' },
+          { label: 'Requested In', value: fmt(inTime) },
+          { label: 'Requested Out', value: fmt(outTime) },
+        ],
+        reason: reason || null,
+      });
+    }
+
     return req;
   }
 
@@ -2485,7 +2576,9 @@ export class AttendanceService {
         );
       }
 
-      return this.prisma.$transaction(tx);
+      const txResult = await this.prisma.$transaction(tx);
+      void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId);
+      return txResult;
     }
 
     // Apply the resolved in/out, then recompute all derived fields so an approved
@@ -2554,7 +2647,7 @@ export class AttendanceService {
       }
     }
 
-    return this.prisma.$transaction([
+    const txResult = await this.prisma.$transaction([
       this.prisma.regularizationRequest.update({
         where: { id: requestId },
         data: { status: 'approved', approverId, resolutionNote: resolutionNote ?? null },
@@ -2579,9 +2672,11 @@ export class AttendanceService {
         },
       }),
     ]);
+    void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId);
+    return txResult;
   }
 
-  async rejectRegularization(requestId: string, companyId: string, approverId: string) {
+  async rejectRegularization(requestId: string, companyId: string, approverId: string, resolutionNote?: string) {
     const groupWide = await isGroupWideUser(this.prisma, approverId);
     const req = await this.prisma.regularizationRequest.findUnique({
       where: { id: requestId },
@@ -2592,10 +2687,10 @@ export class AttendanceService {
 
     const targetCompanyId = req.employee.companyId || companyId;
 
-    return this.prisma.$transaction([
+    const txResult = await this.prisma.$transaction([
       this.prisma.regularizationRequest.update({
         where: { id: requestId },
-        data: { status: 'rejected', approverId },
+        data: { status: 'rejected', approverId, resolutionNote: resolutionNote ?? null },
       }),
       this.prisma.attendanceLog.update({
         where: { id: req.attendanceLogId },
@@ -2609,10 +2704,12 @@ export class AttendanceService {
           action: 'REGULARIZATION_REJECTED',
           actorId: approverId,
           actorRole: 'hr',
-          notes: `Correction request rejected (${req.type}).`,
+          notes: `Correction request rejected (${req.type}).${resolutionNote ? ` Reason: ${resolutionNote}` : ''}`,
         },
       }),
     ]);
+    void this.approvalMail?.invalidateTokensForRequest('REGULARIZATION', requestId);
+    return txResult;
   }
 
   /** Save geofence config for a company */

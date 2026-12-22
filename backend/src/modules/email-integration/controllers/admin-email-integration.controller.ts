@@ -13,6 +13,7 @@ import {
 } from '../email-integration.config';
 import { EmailConnectionService } from '../services/email-connection.service';
 import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
+import { RequestApprovalEmailService } from '../services/request-approval-email.service';
 import {
   AdminDisconnectDto,
   UpdateCompanyEmailSettingsDto,
@@ -26,6 +27,7 @@ export class AdminEmailIntegrationController {
     private prisma: PrismaService,
     private connections: EmailConnectionService,
     private queue: EmailDeliveryQueueService,
+    private requestApprovals: RequestApprovalEmailService,
   ) {}
 
   @Get('settings')
@@ -97,6 +99,7 @@ export class AdminEmailIntegrationController {
         create: {
           companyId: user.companyId,
           autoSendEnabled: dto.autoSendEnabled ?? true,
+          sendRequestApprovalEmails: dto.sendRequestApprovalEmails ?? true,
           employeeCanEditCc: dto.employeeCanEditCc ?? true,
           requireConnectedMailbox: dto.requireConnectedMailbox ?? false,
           requireOtpVerification: dto.requireOtpVerification ?? false,
@@ -110,6 +113,9 @@ export class AdminEmailIntegrationController {
         },
         update: {
           ...(dto.autoSendEnabled !== undefined ? { autoSendEnabled: dto.autoSendEnabled } : {}),
+          ...(dto.sendRequestApprovalEmails !== undefined
+            ? { sendRequestApprovalEmails: dto.sendRequestApprovalEmails }
+            : {}),
           ...(dto.employeeCanEditCc !== undefined ? { employeeCanEditCc: dto.employeeCanEditCc } : {}),
           ...(dto.requireConnectedMailbox !== undefined
             ? { requireConnectedMailbox: dto.requireConnectedMailbox }
@@ -221,5 +227,28 @@ export class AdminEmailIntegrationController {
   @Permissions({ module: 'settings', action: 'edit' })
   retryDeliveryLog(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.queue.retryDeliveryLogForAdmin(user.companyId, user.userId, id);
+  }
+
+  @Get('request-dispatches')
+  @Permissions({ module: 'settings', action: 'view' })
+  listRequestDispatches(
+    @CurrentUser() user: AuthUser,
+    @Query('requestType') requestType?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.requestApprovals.listDispatchesForCompany(user.companyId, user.userId, {
+      requestType,
+      status,
+      page: Number(page) || 1,
+      pageSize: Number(pageSize) || 25,
+    });
+  }
+
+  @Post('request-dispatches/:id/retry')
+  @Permissions({ module: 'settings', action: 'edit' })
+  retryRequestDispatch(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.requestApprovals.retryDispatch(id, user.companyId, user.userId);
   }
 }

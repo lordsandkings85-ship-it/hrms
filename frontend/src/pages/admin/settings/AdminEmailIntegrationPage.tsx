@@ -29,8 +29,13 @@ export default function AdminEmailIntegrationPage() {
     queryKey: ['admin-email-logs'],
     queryFn: () => adminEmailIntegrationApi.listDeliveryLogs({ pageSize: 50 }),
   });
+  const { data: dispatchData, isLoading: loadingDispatches } = useQuery({
+    queryKey: ['admin-request-dispatches'],
+    queryFn: () => adminEmailIntegrationApi.listRequestDispatches({ pageSize: 50 }),
+  });
 
   const [autoSendEnabled, setAutoSendEnabled] = useState(true);
+  const [sendRequestApprovalEmails, setSendRequestApprovalEmails] = useState(true);
   const [employeeCanEditCc, setEmployeeCanEditCc] = useState(true);
   const [requireConnectedMailbox, setRequireConnectedMailbox] = useState(false);
   const [requireOtpVerification, setRequireOtpVerification] = useState(false);
@@ -57,6 +62,7 @@ export default function AdminEmailIntegrationPage() {
     if (!settingsData) return;
     const s = settingsData.settings || {};
     setAutoSendEnabled(s.autoSendEnabled !== false);
+    setSendRequestApprovalEmails(s.sendRequestApprovalEmails !== false);
     setEmployeeCanEditCc(s.employeeCanEditCc !== false);
     setRequireConnectedMailbox(Boolean(s.requireConnectedMailbox));
     setRequireOtpVerification(Boolean(s.requireOtpVerification));
@@ -116,6 +122,7 @@ export default function AdminEmailIntegrationPage() {
     mutationFn: () =>
       adminEmailIntegrationApi.updateSettings({
         autoSendEnabled,
+        sendRequestApprovalEmails,
         employeeCanEditCc,
         requireConnectedMailbox,
         requireOtpVerification,
@@ -153,6 +160,15 @@ export default function AdminEmailIntegrationPage() {
     onSuccess: () => {
       toastSuccess('Delivery retry triggered.');
       qc.invalidateQueries({ queryKey: ['admin-email-logs'] });
+    },
+    onError: (e: any) => toastError(e?.message || 'Retry failed'),
+  });
+
+  const retryDispatchMut = useMutation({
+    mutationFn: (dispatchId: string) => adminEmailIntegrationApi.retryRequestDispatch(dispatchId),
+    onSuccess: () => {
+      toastSuccess('Request approval email retry triggered.');
+      qc.invalidateQueries({ queryKey: ['admin-request-dispatches'] });
     },
     onError: (e: any) => toastError(e?.message || 'Retry failed'),
   });
@@ -302,6 +318,14 @@ export default function AdminEmailIntegrationPage() {
           <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
             <input type="checkbox" checked={autoSendEnabled} onChange={(e) => setAutoSendEnabled(e.target.checked)} />
             <span>Enable automatic checkout emails</span>
+          </label>
+          <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={sendRequestApprovalEmails}
+              onChange={(e) => setSendRequestApprovalEmails(e.target.checked)}
+            />
+            <span>Auto-email Leave &amp; Permission requests (with Accept/Reject)</span>
           </label>
           <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] cursor-pointer">
             <input type="checkbox" checked={employeeCanEditCc} onChange={(e) => setEmployeeCanEditCc(e.target.checked)} />
@@ -619,6 +643,77 @@ export default function AdminEmailIntegrationPage() {
                           type="button"
                           onClick={() => retryMut.mutate(l.id)}
                           disabled={retryMut.isPending}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] font-bold cursor-pointer"
+                        >
+                          <RefreshCw size={11} /> Retry
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Request Approval Email Dispatches */}
+      <div
+        className="rounded-2xl border p-5 space-y-4"
+        style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Request Approval Email Dispatches (Leave, Permission &amp; Attendance)
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Tracks employee-sent request emails containing Accept / Reject action buttons.
+            </p>
+          </div>
+          <span className="text-xs text-[var(--text-muted)]">{dispatchData?.total ?? 0} dispatches</span>
+        </div>
+
+        {loadingDispatches ? (
+          <div className="py-6 flex justify-center"><Loader2 className="animate-spin" size={18} /></div>
+        ) : !dispatchData?.items?.length ? (
+          <p className="text-xs text-[var(--text-muted)]">No request approval emails dispatched yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-[var(--border)] text-[var(--text-secondary)] uppercase text-[10px]">
+                  <th className="py-2 pr-3">Employee</th>
+                  <th className="py-2 pr-3">Type</th>
+                  <th className="py-2 pr-3">Sender</th>
+                  <th className="py-2 pr-3">Subject</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dispatchData.items.map((d: any) => (
+                  <tr key={d.id} className="border-b border-[var(--border)]/60">
+                    <td className="py-2.5 pr-3 font-semibold text-[var(--text-primary)]">
+                      {d.employee?.firstName} {d.employee?.lastName} ({d.employee?.employeeCode})
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono font-bold">{d.requestType}</td>
+                    <td className="py-2.5 pr-3 font-mono">{d.authenticatedSender || '—'}</td>
+                    <td className="py-2.5 pr-3 max-w-[260px] truncate" title={d.subject}>{d.subject}</td>
+                    <td className="py-2.5 pr-3">
+                      <span className="font-bold">{d.status}</span>
+                      {d.safeErrorMessage && (
+                        <div className="text-[11px] text-rose-400 max-w-[240px] truncate" title={d.safeErrorMessage}>
+                          {d.safeErrorMessage}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      {['FAILED', 'SKIPPED', 'RETRYING'].includes(d.status) && (
+                        <button
+                          type="button"
+                          onClick={() => retryDispatchMut.mutate(d.id)}
+                          disabled={retryDispatchMut.isPending}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] font-bold cursor-pointer"
                         >
                           <RefreshCw size={11} /> Retry

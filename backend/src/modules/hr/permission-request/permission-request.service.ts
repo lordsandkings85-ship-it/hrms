@@ -3,6 +3,8 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -13,6 +15,8 @@ import {
   computeShiftExtraMinutes,
   zonedDateTimeAt,
 } from '../attendance/extra-hours.util';
+import { ApprovalActionRegistryService } from '../../email-integration/services/approval-action-registry.service';
+import { RequestApprovalEmailService } from '../../email-integration/services/request-approval-email.service';
 
 export const PERMISSION_MIN_MINUTES = 30;
 export const PERMISSION_MAX_MINUTES = 180;
@@ -43,11 +47,62 @@ function normalizeGrace(value: unknown): number {
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 @Injectable()
-export class PermissionRequestService {
+export class PermissionRequestService implements OnModuleInit {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
+    @Optional() private readonly approvalRegistry?: ApprovalActionRegistryService,
+    @Optional() private readonly approvalMail?: RequestApprovalEmailService,
   ) {}
+
+  onModuleInit() {
+    this.approvalRegistry?.register('PERMISSION', {
+      getSummary: async (requestId) => {
+        const req = await this.prisma.permissionRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        });
+        if (!req || !req.employee) return null;
+        const empName = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Employee';
+        const dateStr = req.date.toISOString().slice(0, 10);
+        return {
+          requestType: 'PERMISSION',
+          requestId: req.id,
+          companyId: req.companyId || req.employee.companyId,
+          employeeId: req.employee.id,
+          employeeName: empName,
+          employeeCode: req.employee.employeeCode,
+          department: req.employee.department?.name || null,
+          companyName: req.employee.company?.displayName || req.employee.company?.name || null,
+          status: req.status,
+          title: `Permission Request (${dateStr}, ${req.fromTime}–${req.toTime})`,
+          summaryLine: `${dateStr} (${req.fromTime}–${req.toTime}, ${req.minutes} min)`,
+          details: [
+            { label: 'Date', value: dateStr },
+            { label: 'Time Window', value: `${req.fromTime} – ${req.toTime}` },
+            { label: 'Duration', value: `${req.minutes} minutes` },
+          ],
+          reason: req.reason,
+        };
+      },
+      approve: (requestId, companyId, approverId, note) =>
+        this.approve(requestId, companyId, approverId, note),
+      reject: (requestId, companyId, approverId, reason) =>
+        this.reject(requestId, companyId, approverId, reason),
+    });
+  }
 
   private async employerOf(userId: string): Promise<{ employeeId: string | null }> {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { employeeId: true } });
@@ -269,6 +324,24 @@ export class PermissionRequestService {
       });
     } catch {
       // Best-effort
+    }
+
+    if (this.approvalMail) {
+      const dateStr = date.toISOString().slice(0, 10);
+      void this.approvalMail.enqueueApprovalRequest({
+        companyId: targetCompanyId,
+        employeeId: employee.id,
+        requestType: 'PERMISSION',
+        requestId: req.id,
+        title: `Permission Request (${dateStr}, ${input.fromTime}–${input.toTime})`,
+        summaryLine: `${dateStr} (${input.fromTime}–${input.toTime}, ${duration} min)`,
+        details: [
+          { label: 'Date', value: dateStr },
+          { label: 'Time Window', value: `${input.fromTime} – ${input.toTime}` },
+          { label: 'Duration', value: `${duration} minutes` },
+        ],
+        reason,
+      });
     }
 
     return req;
@@ -514,6 +587,7 @@ export class PermissionRequestService {
       'Permission approved',
       `Your permission request for ${req.date.toISOString().slice(0, 10)} (${req.fromTime}–${req.toTime}) was approved.`,
     );
+    void this.approvalMail?.invalidateTokensForRequest('PERMISSION', updated.id);
 
     return updated;
   }
@@ -549,6 +623,7 @@ export class PermissionRequestService {
       'Permission rejected',
       `Your permission request for ${req.date.toISOString().slice(0, 10)} (${req.fromTime}–${req.toTime}) was rejected.${rejectReason ? ` Reason: ${rejectReason}` : ''}`,
     );
+    void this.approvalMail?.invalidateTokensForRequest('PERMISSION', updated.id);
 
     return updated;
   }

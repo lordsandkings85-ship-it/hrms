@@ -1,16 +1,127 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isGroupWideUser } from '../../../utils/group-access.util';
+import { ApprovalActionRegistryService } from '../../email-integration/services/approval-action-registry.service';
+import { RequestApprovalEmailService } from '../../email-integration/services/request-approval-email.service';
 
 @Injectable()
-export class EmployeeServicesService {
-  constructor(private prisma: PrismaService) {}
+export class EmployeeServicesService implements OnModuleInit {
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly approvalRegistry?: ApprovalActionRegistryService,
+    @Optional() private readonly approvalMail?: RequestApprovalEmailService,
+  ) {}
+
+  onModuleInit() {
+    this.approvalRegistry?.register('COMP_OFF', {
+      getSummary: async (requestId) => {
+        const req = await this.prisma.compOffRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        });
+        if (!req || !req.employee) return null;
+        const empName = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Employee';
+        const dateStr = req.date.toISOString().slice(0, 10);
+        return {
+          requestType: 'COMP_OFF',
+          requestId: req.id,
+          companyId: req.companyId || req.employee.companyId,
+          employeeId: req.employee.id,
+          employeeName: empName,
+          employeeCode: req.employee.employeeCode,
+          department: req.employee.department?.name || null,
+          companyName: req.employee.company?.displayName || req.employee.company?.name || null,
+          status: req.status,
+          title: `Comp-Off Request (${dateStr})`,
+          summaryLine: `Comp-Off (${dateStr})`,
+          details: [{ label: 'Comp-Off Date', value: dateStr }],
+          reason: req.reason,
+        };
+      },
+      approve: (requestId, companyId, approverId) =>
+        this.setCompOffStatus(requestId, companyId, 'approved', approverId),
+      reject: (requestId, companyId, approverId) =>
+        this.setCompOffStatus(requestId, companyId, 'rejected', approverId),
+    });
+
+    this.approvalRegistry?.register('OVERTIME', {
+      getSummary: async (requestId) => {
+        const req = await this.prisma.overtimeRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            employee: {
+              select: {
+                id: true,
+                companyId: true,
+                firstName: true,
+                lastName: true,
+                employeeCode: true,
+                department: { select: { name: true } },
+                company: { select: { name: true, displayName: true } },
+              },
+            },
+          },
+        });
+        if (!req || !req.employee) return null;
+        const empName = `${req.employee.firstName ?? ''} ${req.employee.lastName ?? ''}`.trim() || 'Employee';
+        const dateStr = req.date.toISOString().slice(0, 10);
+        return {
+          requestType: 'OVERTIME',
+          requestId: req.id,
+          companyId: req.companyId || req.employee.companyId,
+          employeeId: req.employee.id,
+          employeeName: empName,
+          employeeCode: req.employee.employeeCode,
+          department: req.employee.department?.name || null,
+          companyName: req.employee.company?.displayName || req.employee.company?.name || null,
+          status: req.status,
+          title: `Overtime Request (${dateStr}, ${req.hours}h)`,
+          summaryLine: `Overtime ${req.hours}h (${dateStr})`,
+          details: [
+            { label: 'Date', value: dateStr },
+            { label: 'Hours Claimed', value: `${req.hours} hour(s)` },
+          ],
+          reason: req.reason,
+        };
+      },
+      approve: (requestId, companyId, approverId) =>
+        this.setOvertimeStatus(requestId, companyId, 'approved', approverId),
+      reject: (requestId, companyId, approverId) =>
+        this.setOvertimeStatus(requestId, companyId, 'rejected', approverId),
+    });
+  }
 
   // ---------- Comp Off ----------
-  createCompOff(companyId: string, employeeId: string, date: string, reason?: string) {
-    return this.prisma.compOffRequest.create({
+  async createCompOff(companyId: string, employeeId: string, date: string, reason?: string) {
+    const created = await this.prisma.compOffRequest.create({
       data: { companyId, employeeId, date: new Date(date), reason },
     });
+    if (this.approvalMail) {
+      const dateStr = created.date.toISOString().slice(0, 10);
+      void this.approvalMail.enqueueApprovalRequest({
+        companyId,
+        employeeId,
+        requestType: 'COMP_OFF',
+        requestId: created.id,
+        title: `Comp-Off Request (${dateStr})`,
+        summaryLine: `Comp-Off (${dateStr})`,
+        details: [{ label: 'Comp-Off Date', value: dateStr }],
+        reason: reason || null,
+      });
+    }
+    return created;
   }
   listCompOffMine(companyId: string, employeeId: string) {
     return this.prisma.compOffRequest.findMany({
@@ -106,6 +217,7 @@ export class EmployeeServicesService {
       }
     }
 
+    void this.approvalMail?.invalidateTokensForRequest('COMP_OFF', id);
     return compOff;
   }
 
@@ -132,11 +244,28 @@ export class EmployeeServicesService {
   }
 
   // ---------- Overtime ----------
-  createOvertime(companyId: string, employeeId: string, date: string, hours: number, reason?: string) {
+  async createOvertime(companyId: string, employeeId: string, date: string, hours: number, reason?: string) {
     if (!hours || hours <= 0) throw new BadRequestException('Overtime hours must be positive');
-    return this.prisma.overtimeRequest.create({
+    const created = await this.prisma.overtimeRequest.create({
       data: { companyId, employeeId, date: new Date(date), hours, reason },
     });
+    if (this.approvalMail) {
+      const dateStr = created.date.toISOString().slice(0, 10);
+      void this.approvalMail.enqueueApprovalRequest({
+        companyId,
+        employeeId,
+        requestType: 'OVERTIME',
+        requestId: created.id,
+        title: `Overtime Request (${dateStr}, ${hours}h)`,
+        summaryLine: `Overtime ${hours}h (${dateStr})`,
+        details: [
+          { label: 'Date', value: dateStr },
+          { label: 'Hours Claimed', value: `${hours} hour(s)` },
+        ],
+        reason: reason || null,
+      });
+    }
+    return created;
   }
   listOvertime(companyId: string, employeeId?: string) {
     return this.prisma.overtimeRequest.findMany({
@@ -147,11 +276,14 @@ export class EmployeeServicesService {
       orderBy: { createdAt: 'desc' },
     });
   }
-  setOvertimeStatus(id: string, companyId: string, status: string, approverId: string) {
-    return this.prisma.overtimeRequest.updateMany({
+  async setOvertimeStatus(id: string, companyId: string, status: string, approverId: string) {
+    const res = await this.prisma.overtimeRequest.updateMany({
       where: { id, companyId },
       data: { status, approvedBy: approverId },
-    }).then(() => this.prisma.overtimeRequest.findFirst({ where: { id, companyId } }));
+    });
+    void this.approvalMail?.invalidateTokensForRequest('OVERTIME', id);
+    if (!res.count) throw new NotFoundException('Overtime request not found');
+    return this.prisma.overtimeRequest.findFirst({ where: { id, companyId } });
   }
 
   // ---------- Optional Holiday ----------

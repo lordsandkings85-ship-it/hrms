@@ -1,0 +1,845 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { NotificationsService } from '../../notifications/notifications.service';
+import { isGroupWideUser } from '../../../utils/group-access.util';
+import {
+  deriveBackendCallbackUri,
+  FIXED_PRIMARY_TO_EMAIL,
+  getFrontendRedirectBase,
+} from '../email-integration.config';
+import { EmailProviderError } from '../adapters/email-provider.adapter';
+import { EmailConnectionService } from './email-connection.service';
+import { TokenCryptoService } from './token-crypto.service';
+import {
+  ApprovalActionRegistryService,
+  ApprovalRequestDetailItem,
+  ApprovalRequestSummary,
+  ApprovalRequestType,
+} from './approval-action-registry.service';
+import {
+  renderRequestApprovalEmail,
+  RequestApprovalEmailPayload,
+} from '../templates/request-approval-email.template';
+
+const MAX_DISPATCH_ATTEMPTS = 5;
+const ACTION_TOKEN_TTL_DAYS = 14;
+const TOKEN_HASH_CONTEXT = 'email-approval-action';
+
+function computeBackoffMs(attempt: number): number {
+  const base = Math.min(30 * 60_000, 30_000 * 2 ** Math.max(0, attempt - 1));
+  const jitter = Math.floor(Math.random() * 10_000);
+  return base + jitter;
+}
+
+function deriveBackendBaseUrl(): string {
+  // Reuse the same production/local URL logic as OAuth callback URL derivation.
+  const sample = deriveBackendCallbackUri('GMAIL');
+  return sample.replace(/\/api\/v1\/email-integration\/gmail\/callback$/, '');
+}
+
+@Injectable()
+export class RequestApprovalEmailService implements OnModuleDestroy {
+  private readonly logger = new Logger(RequestApprovalEmailService.name);
+  private processing = false;
+  private shuttingDown = false;
+
+  constructor(
+    private prisma: PrismaService,
+    private connections: EmailConnectionService,
+    private cryptoSvc: TokenCryptoService,
+    private registry: ApprovalActionRegistryService,
+    @Optional() private notifications?: NotificationsService,
+  ) {}
+
+  onModuleDestroy() {
+    this.shuttingDown = true;
+  }
+
+  /**
+   * Non-blocking entry point invoked after an employee request is persisted.
+   * Never throws into the caller's request-creation transaction or response.
+   */
+  async enqueueApprovalRequest(params: {
+    companyId: string;
+    employeeId: string;
+    requestType: ApprovalRequestType;
+    requestId: string;
+    title: string;
+    summaryLine: string;
+    details: ApprovalRequestDetailItem[];
+    reason?: string | null;
+  }) {
+    try {
+      const [employee, conn, recipients] = await Promise.all([
+        this.prisma.employee.findUnique({
+          where: { id: params.employeeId },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            employeeCode: true,
+            department: { select: { name: true } },
+            company: { select: { id: true, name: true, displayName: true } },
+          },
+        }),
+        this.prisma.employeeEmailConnection.findUnique({
+          where: { employeeId: params.employeeId },
+        }),
+        this.connections.resolveRecipientsForEmployee(params.employeeId, params.companyId),
+      ]);
+
+      if (!employee) return null;
+
+      const employeeName =
+        `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim() || 'Employee';
+      const companyName =
+        employee.company?.displayName || employee.company?.name || 'Lords & Kings Group';
+
+      const payload: RequestApprovalEmailPayload = {
+        requestType: params.requestType,
+        requestId: params.requestId,
+        title: params.title,
+        summaryLine: params.summaryLine,
+        employeeName,
+        employeeCode: employee.employeeCode,
+        department: employee.department?.name || null,
+        companyName,
+        submittedAtIso: new Date().toISOString(),
+        details: params.details,
+        reason: params.reason || null,
+      };
+
+      const idempotencyKey = `req:${params.requestType}:${params.requestId}:conn:${conn?.id || 'none'}`;
+      const existing = await this.prisma.approvalEmailDispatch.findUnique({
+        where: { idempotencyKey },
+      });
+      if (existing) return existing;
+
+      const { subject } = renderRequestApprovalEmail(payload, {
+        authenticatedSender: conn?.normalizedEmail || '',
+        approveUrl: 'https://placeholder.local/approve',
+        rejectUrl: 'https://placeholder.local/reject',
+        primaryToEmail: recipients.to[0] || FIXED_PRIMARY_TO_EMAIL,
+      });
+
+      const approvalEmailsEnabled =
+        (recipients.settings as any).sendRequestApprovalEmails !== false;
+
+      if (!approvalEmailsEnabled) {
+        return this.prisma.approvalEmailDispatch.create({
+          data: {
+            companyId: params.companyId,
+            employeeId: params.employeeId,
+            requestType: params.requestType,
+            requestId: params.requestId,
+            connectionId: conn?.id || null,
+            provider: conn?.provider || 'NONE',
+            authenticatedSender: conn?.normalizedEmail || null,
+            toRecipients: recipients.to.join(', '),
+            ccRecipients: recipients.cc.join(', '),
+            subject: subject.slice(0, 190),
+            payloadSnapshot: payload as any,
+            idempotencyKey,
+            status: 'SKIPPED',
+            safeErrorMessage: 'Request approval emails are disabled by Admin Email Integration policy.',
+          },
+        });
+      }
+
+      if (!conn || conn.status !== 'CONNECTED' || !conn.normalizedEmail) {
+        const skipped = await this.prisma.approvalEmailDispatch.create({
+          data: {
+            companyId: params.companyId,
+            employeeId: params.employeeId,
+            requestType: params.requestType,
+            requestId: params.requestId,
+            connectionId: conn?.id || null,
+            provider: conn?.provider || 'NONE',
+            authenticatedSender: conn?.normalizedEmail || null,
+            toRecipients: recipients.to.join(', '),
+            ccRecipients: recipients.cc.join(', '),
+            subject: subject.slice(0, 190),
+            payloadSnapshot: payload as any,
+            idempotencyKey,
+            status: 'SKIPPED',
+            safeErrorMessage:
+              conn?.status === 'REAUTH_REQUIRED'
+                ? 'Personal mailbox authorization expired. Reconnect Gmail/Outlook to notify management by email.'
+                : 'Personal mailbox is not connected. Request created in HRMS without email notification.',
+          },
+        });
+
+        await this.notifyConnectMailbox(
+          params.companyId,
+          params.employeeId,
+          params.requestType,
+          conn?.status || 'NOT_CONNECTED',
+        );
+        return skipped;
+      }
+
+      const queued = await this.prisma.approvalEmailDispatch.create({
+        data: {
+          companyId: params.companyId,
+          employeeId: params.employeeId,
+          requestType: params.requestType,
+          requestId: params.requestId,
+          connectionId: conn.id,
+          provider: conn.provider,
+          authenticatedSender: conn.normalizedEmail,
+          toRecipients: recipients.to.join(', '),
+          ccRecipients: recipients.cc.join(', '),
+          subject: subject.slice(0, 190),
+          payloadSnapshot: payload as any,
+          idempotencyKey,
+          status: 'PENDING',
+          nextRetryAt: new Date(),
+        },
+      });
+
+      setImmediate(() => {
+        if (!this.shuttingDown) {
+          void this.processDispatchJob(queued.id).catch(() => undefined);
+        }
+      });
+
+      return queued;
+    } catch (err: any) {
+      this.logger.warn(
+        `Failed to enqueue ${params.requestType} email for ${params.requestId}: ${err?.message || err}`,
+      );
+      return null;
+    }
+  }
+
+  private async notifyConnectMailbox(
+    companyId: string,
+    employeeId: string,
+    requestType: ApprovalRequestType,
+    status: string,
+  ) {
+    if (!this.notifications) return;
+    try {
+      await this.notifications.create({
+        companyId,
+        type: 'EMAIL_INTEGRATION_ACTION_REQUIRED',
+        title:
+          status === 'REAUTH_REQUIRED'
+            ? 'Reconnect Personal Email'
+            : 'Connect Personal Email to Notify Management',
+        message: `Your ${requestType.toLowerCase().replace('_', ' ')} request was submitted in HRMS, but could not be emailed to ${FIXED_PRIMARY_TO_EMAIL} because your Gmail/Outlook is not connected.`,
+        priority: 'normal',
+        audience: 'PERSONAL',
+        recipientEmployeeId: employeeId,
+        referenceType: 'EMPLOYEE_EMAIL_CONNECTION',
+        referenceId: employeeId,
+      });
+    } catch {
+      // Never block notifications
+    }
+  }
+
+  @Cron(CronExpression.EVERY_10_SECONDS)
+  async drainQueue() {
+    if (this.shuttingDown || this.processing) return;
+    this.processing = true;
+    try {
+      const now = new Date();
+      const due = await this.prisma.approvalEmailDispatch.findMany({
+        where: {
+          status: { in: ['PENDING', 'RETRYING'] },
+          OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: now } }],
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 10,
+        select: { id: true },
+      });
+
+      for (const job of due) {
+        if (this.shuttingDown) break;
+        await this.processDispatchJob(job.id);
+      }
+    } catch (err: any) {
+      this.logger.warn(`Approval email queue poll error: ${err?.message || err}`);
+    } finally {
+      this.processing = false;
+    }
+  }
+
+  async processDispatchJob(dispatchId: string) {
+    if (this.shuttingDown) return null;
+
+    const claimed = await this.prisma.approvalEmailDispatch.updateMany({
+      where: { id: dispatchId, status: { in: ['PENDING', 'RETRYING'] } },
+      data: { status: 'PROCESSING', attemptCount: { increment: 1 } },
+    });
+    if (claimed.count === 0) return null;
+
+    const job = await this.prisma.approvalEmailDispatch.findUnique({
+      where: { id: dispatchId },
+    });
+    if (!job || !job.connectionId) {
+      await this.prisma.approvalEmailDispatch.updateMany({
+        where: { id: dispatchId },
+        data: { status: 'CANCELLED', safeErrorMessage: 'Missing mailbox connection' },
+      });
+      return null;
+    }
+
+    const to = job.toRecipients
+      .split(/[,;\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const cc = job.ccRecipients
+      .split(/[,;\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    try {
+      const { accessToken, email, provider } = await this.connections.getValidAccessToken(
+        job.connectionId,
+      );
+      const payload = job.payloadSnapshot as unknown as RequestApprovalEmailPayload;
+
+      // Fresh opaque single-use tokens generated only on actual delivery attempt;
+      // invalidate any stale tokens from an aborted retry attempt first.
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + ACTION_TOKEN_TTL_DAYS * 86_400_000);
+      const rawApprove = this.cryptoSvc.randomToken(32);
+      const rawReject = this.cryptoSvc.randomToken(32);
+      const approveHash = this.cryptoSvc.hashSecret(rawApprove, TOKEN_HASH_CONTEXT);
+      const rejectHash = this.cryptoSvc.hashSecret(rawReject, TOKEN_HASH_CONTEXT);
+
+      await this.prisma.$transaction([
+        this.prisma.emailApprovalToken.updateMany({
+          where: { dispatchId: job.id, consumedAt: null, invalidatedAt: null },
+          data: { invalidatedAt: now },
+        }),
+        this.prisma.emailApprovalToken.create({
+          data: {
+            dispatchId: job.id,
+            companyId: job.companyId,
+            employeeId: job.employeeId,
+            requestType: job.requestType,
+            requestId: job.requestId,
+            action: 'APPROVE',
+            tokenHash: approveHash,
+            recipientEmail: to[0] || FIXED_PRIMARY_TO_EMAIL,
+            expiresAt,
+          },
+        }),
+        this.prisma.emailApprovalToken.create({
+          data: {
+            dispatchId: job.id,
+            companyId: job.companyId,
+            employeeId: job.employeeId,
+            requestType: job.requestType,
+            requestId: job.requestId,
+            action: 'REJECT',
+            tokenHash: rejectHash,
+            recipientEmail: to[0] || FIXED_PRIMARY_TO_EMAIL,
+            expiresAt,
+          },
+        }),
+      ]);
+
+      const baseUrl = deriveBackendBaseUrl();
+      const approveUrl = `${baseUrl}/api/v1/email-integration/request-actions/review?token=${encodeURIComponent(rawApprove)}`;
+      const rejectUrl = `${baseUrl}/api/v1/email-integration/request-actions/review?token=${encodeURIComponent(rawReject)}`;
+
+      const rendered = renderRequestApprovalEmail(payload, {
+        authenticatedSender: email,
+        approveUrl,
+        rejectUrl,
+        primaryToEmail: to[0] || FIXED_PRIMARY_TO_EMAIL,
+      });
+
+      const adapter = this.connections.getAdapter(provider);
+      const sendRes = await adapter.sendMessage({
+        accessToken,
+        authenticatedFrom: email,
+        fromDisplayName: payload.employeeName,
+        to,
+        cc,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+
+      const sentNow = new Date();
+      await this.prisma.$transaction([
+        this.prisma.approvalEmailDispatch.update({
+          where: { id: job.id },
+          data: {
+            status: sendRes.deliveryStage,
+            authenticatedSender: email,
+            provider,
+            providerMessageId: sendRes.providerMessageId,
+            acceptedAt: sentNow,
+            sentAt: sendRes.deliveryStage === 'SENT' ? sentNow : null,
+            nextRetryAt: null,
+            lastErrorCode: null,
+            safeErrorMessage: null,
+          },
+        }),
+        this.prisma.employeeEmailConnection.update({
+          where: { id: job.connectionId },
+          data: { lastUsedAt: sentNow },
+        }),
+        this.prisma.emailAuditLog.create({
+          data: {
+            actorId: job.employeeId,
+            companyId: job.companyId,
+            employeeId: job.employeeId,
+            action: 'REQUEST_APPROVAL_EMAIL_SENT',
+            metadata: {
+              requestType: job.requestType,
+              requestId: job.requestId,
+              provider,
+              authenticatedSender: email,
+              to,
+              cc,
+              providerMessageId: sendRes.providerMessageId,
+            },
+          },
+        }),
+      ]);
+
+      return { id: job.id, status: sendRes.deliveryStage };
+    } catch (err: any) {
+      const code = err instanceof EmailProviderError ? err.code : 'SEND_FAILED';
+      const kind = err instanceof EmailProviderError ? err.kind : 'RETRYABLE';
+      const safeMsg = String(err?.message || 'Approval email delivery failed').slice(0, 500);
+      const canRetry =
+        (kind === 'RETRYABLE' || kind === 'RATE_LIMITED') &&
+        job.attemptCount < MAX_DISPATCH_ATTEMPTS;
+
+      const nextStatus = canRetry ? 'RETRYING' : 'FAILED';
+      const nextRetryAt = canRetry
+        ? new Date(Date.now() + computeBackoffMs(job.attemptCount))
+        : null;
+
+      await this.prisma.approvalEmailDispatch.update({
+        where: { id: job.id },
+        data: {
+          status: nextStatus,
+          nextRetryAt,
+          lastErrorCode: code,
+          safeErrorMessage: safeMsg,
+        },
+      });
+
+      this.logger.warn(
+        `Approval email ${job.id} (${job.requestType}/${job.requestId}) -> ${nextStatus} (${code})`,
+      );
+      return { id: job.id, status: nextStatus, errorCode: code };
+    }
+  }
+
+  /**
+   * Called whenever a request is approved/rejected/cancelled inside the HRMS web/desktop app
+   * so email action links reflect "Already Processed" cleanly.
+   */
+  async invalidateTokensForRequest(requestType: ApprovalRequestType, requestId: string) {
+    try {
+      await this.prisma.emailApprovalToken.updateMany({
+        where: {
+          requestType,
+          requestId,
+          consumedAt: null,
+          invalidatedAt: null,
+        },
+        data: { invalidatedAt: new Date() },
+      });
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  /**
+   * Read-only token inspection for GET confirmation page.
+   * Performs zero database mutations so email security scanners cannot mutate state.
+   */
+  async reviewActionToken(rawToken: string): Promise<{
+    state: 'VALID' | 'ALREADY_PROCESSED' | 'EXPIRED' | 'INVALID';
+    action?: 'APPROVE' | 'REJECT';
+    requestType?: ApprovalRequestType;
+    summary?: ApprovalRequestSummary | null;
+    payloadSnapshot?: RequestApprovalEmailPayload | null;
+    message?: string;
+    frontendUrl: string;
+  }> {
+    const frontendUrl = getFrontendRedirectBase();
+    const cleaned = (rawToken || '').trim();
+    if (!cleaned || cleaned.length > 256) {
+      return { state: 'INVALID', message: 'Approval link token is missing or malformed.', frontendUrl };
+    }
+
+    const tokenHash = this.cryptoSvc.hashSecret(cleaned, TOKEN_HASH_CONTEXT);
+    const token = await this.prisma.emailApprovalToken.findUnique({
+      where: { tokenHash },
+      include: { dispatch: true },
+    });
+
+    if (!token) {
+      return { state: 'INVALID', message: 'This approval link is invalid or unrecognized.', frontendUrl };
+    }
+
+    const reqType = token.requestType as ApprovalRequestType;
+    const handler = this.registry.getHandler(reqType);
+    const summary = handler ? await handler.getSummary(token.requestId).catch(() => null) : null;
+    const payloadSnapshot = (token.dispatch?.payloadSnapshot || null) as RequestApprovalEmailPayload | null;
+
+    if (summary && summary.status.toLowerCase() !== 'pending') {
+      return {
+        state: 'ALREADY_PROCESSED',
+        action: token.action as 'APPROVE' | 'REJECT',
+        requestType: reqType,
+        summary,
+        payloadSnapshot,
+        message: `This request has already been ${summary.status} in Workora HRMS.`,
+        frontendUrl,
+      };
+    }
+
+    if (token.consumedAt || token.invalidatedAt) {
+      return {
+        state: 'ALREADY_PROCESSED',
+        action: token.action as 'APPROVE' | 'REJECT',
+        requestType: reqType,
+        summary,
+        payloadSnapshot,
+        message: 'This email action link has already been used or superseded in HRMS.',
+        frontendUrl,
+      };
+    }
+
+    if (token.expiresAt <= new Date()) {
+      return {
+        state: 'EXPIRED',
+        action: token.action as 'APPROVE' | 'REJECT',
+        requestType: reqType,
+        summary,
+        payloadSnapshot,
+        message: 'This approval link has expired. Please review the request directly inside Workora HRMS.',
+        frontendUrl,
+      };
+    }
+
+    return {
+      state: 'VALID',
+      action: token.action as 'APPROVE' | 'REJECT',
+      requestType: reqType,
+      summary,
+      payloadSnapshot,
+      frontendUrl,
+    };
+  }
+
+  private async resolveApproverUserId(
+    companyId: string,
+    recipientEmail: string,
+    requesterEmployeeId: string,
+  ): Promise<string> {
+    const normalizedRecipient = (recipientEmail || FIXED_PRIMARY_TO_EMAIL).trim().toLowerCase();
+
+    // 1. Prefer an unblocked User account whose email matches hello@lordsandkingsagro.com (and is not the requester themselves)
+    const matchingUser = await this.prisma.user.findFirst({
+      where: {
+        email: normalizedRecipient,
+        securityBlocked: false,
+        OR: [{ employeeId: null }, { employeeId: { not: requesterEmployeeId } }],
+      },
+      select: { id: true },
+    });
+    if (matchingUser) return matchingUser.id;
+
+    // 2. Fallback to company system admin or super admin (excluding requester themselves where possible)
+    const adminUser = await this.prisma.user.findFirst({
+      where: {
+        securityBlocked: false,
+        OR: [{ isSuperAdmin: true }, { companyId, role: { isSystem: true } }],
+        AND: [{ OR: [{ employeeId: null }, { employeeId: { not: requesterEmployeeId } }] }],
+      },
+      orderBy: { isSuperAdmin: 'desc' },
+      select: { id: true },
+    });
+    if (adminUser) return adminUser.id;
+
+    const anySys = await this.prisma.user.findFirst({
+      where: { securityBlocked: false, OR: [{ isSuperAdmin: true }, { role: { isSystem: true } }] },
+      select: { id: true },
+    });
+    if (anySys) return anySys.id;
+
+    throw new BadRequestException('No authorized approver account found for this company');
+  }
+
+  /**
+   * Executes the signed email action atomically via POST confirmation.
+   */
+  async confirmActionToken(
+    rawToken: string,
+    noteOrReason?: string,
+  ): Promise<{
+    ok: boolean;
+    alreadyProcessed?: boolean;
+    action?: 'APPROVE' | 'REJECT';
+    requestType?: ApprovalRequestType;
+    summary?: ApprovalRequestSummary | null;
+    message: string;
+    frontendUrl: string;
+  }> {
+    const frontendUrl = getFrontendRedirectBase();
+    const cleanedToken = (rawToken || '').trim();
+    if (!cleanedToken || cleanedToken.length > 256) {
+      return { ok: false, message: 'Missing or invalid approval token.', frontendUrl };
+    }
+
+    const tokenHash = this.cryptoSvc.hashSecret(cleanedToken, TOKEN_HASH_CONTEXT);
+    const token = await this.prisma.emailApprovalToken.findUnique({ where: { tokenHash } });
+    if (!token) {
+      return { ok: false, message: 'Approval link is invalid or unrecognized.', frontendUrl };
+    }
+
+    const action = (token.action === 'REJECT' ? 'REJECT' : 'APPROVE') as 'APPROVE' | 'REJECT';
+    const reqType = token.requestType as ApprovalRequestType;
+    const handler = this.registry.getHandler(reqType);
+    if (!handler) {
+      return {
+        ok: false,
+        action,
+        requestType: reqType,
+        message: `Approval handler for ${reqType} is currently unavailable.`,
+        frontendUrl,
+      };
+    }
+
+    const note = (noteOrReason || '').trim();
+    if (action === 'REJECT' && note.length < 3) {
+      return {
+        ok: false,
+        action,
+        requestType: reqType,
+        message: 'A rejection reason (at least 3 characters) is required to reject a request.',
+        frontendUrl,
+      };
+    }
+
+    const now = new Date();
+    const claim = await this.prisma.emailApprovalToken.updateMany({
+      where: {
+        id: token.id,
+        consumedAt: null,
+        invalidatedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { consumedAt: now },
+    });
+
+    const summary = await handler.getSummary(token.requestId).catch(() => null);
+    if (claim.count === 0) {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        action,
+        requestType: reqType,
+        summary,
+        message: summary && summary.status.toLowerCase() !== 'pending'
+          ? `This request has already been ${summary.status} in Workora HRMS.`
+          : 'This approval link has expired or was already used.',
+        frontendUrl,
+      };
+    }
+
+    if (!summary) {
+      await this.prisma.emailApprovalToken.update({
+        where: { id: token.id },
+        data: { consumedAt: null },
+      });
+      return { ok: false, action, requestType: reqType, message: 'Request record not found in HRMS.', frontendUrl };
+    }
+
+    if (summary.status.toLowerCase() !== 'pending') {
+      await this.invalidateTokensForRequest(reqType, token.requestId);
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        action,
+        requestType: reqType,
+        summary,
+        message: `This request was already ${summary.status} inside Workora HRMS.`,
+        frontendUrl,
+      };
+    }
+
+    const approverId = await this.resolveApproverUserId(
+      token.companyId,
+      token.recipientEmail,
+      token.employeeId,
+    );
+
+    try {
+      if (action === 'APPROVE') {
+        await handler.approve(
+          token.requestId,
+          token.companyId,
+          approverId,
+          note || `Approved via Email (${token.recipientEmail})`,
+        );
+      } else {
+        await handler.reject(token.requestId, token.companyId, approverId, note);
+      }
+    } catch (err: any) {
+      // Restore token if domain execution failed before mutating status
+      const latest = await handler.getSummary(token.requestId).catch(() => null);
+      if (!latest || latest.status.toLowerCase() === 'pending') {
+        await this.prisma.emailApprovalToken.update({
+          where: { id: token.id },
+          data: { consumedAt: null },
+        });
+      }
+      return {
+        ok: false,
+        action,
+        requestType: reqType,
+        summary: latest || summary,
+        message: err?.message || 'Failed to update request in Workora HRMS.',
+        frontendUrl,
+      };
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.emailApprovalToken.update({
+        where: { id: token.id },
+        data: {
+          decisionNote: note || null,
+          actedByUserId: approverId,
+        },
+      }),
+      this.prisma.emailApprovalToken.updateMany({
+        where: {
+          requestType: token.requestType,
+          requestId: token.requestId,
+          id: { not: token.id },
+          invalidatedAt: null,
+        },
+        data: { invalidatedAt: new Date() },
+      }),
+      this.prisma.emailAuditLog.create({
+        data: {
+          actorId: approverId,
+          companyId: token.companyId,
+          employeeId: token.employeeId,
+          action:
+            action === 'APPROVE'
+              ? 'REQUEST_EMAIL_ACTION_APPROVED'
+              : 'REQUEST_EMAIL_ACTION_REJECTED',
+          metadata: {
+            source: 'EMAIL_ACTION',
+            recipientEmail: token.recipientEmail,
+            requestType: token.requestType,
+            requestId: token.requestId,
+            note: note || null,
+          },
+        },
+      }),
+    ]);
+
+    const updatedSummary = await handler.getSummary(token.requestId).catch(() => summary);
+    return {
+      ok: true,
+      action,
+      requestType: reqType,
+      summary: updatedSummary,
+      message:
+        action === 'APPROVE'
+          ? `Approved ${summary.employeeName}'s request and updated Workora HRMS immediately.`
+          : `Rejected ${summary.employeeName}'s request and recorded your reason in Workora HRMS.`,
+      frontendUrl,
+    };
+  }
+
+  async listDispatchesForCompany(
+    companyId: string,
+    userId: string,
+    opts?: { page?: number; pageSize?: number; requestType?: string; status?: string },
+  ) {
+    const groupWide = await isGroupWideUser(this.prisma, userId);
+    const page = Math.max(1, opts?.page || 1);
+    const pageSize = Math.min(100, Math.max(1, opts?.pageSize || 20));
+    const where: any = groupWide ? {} : { companyId };
+    if (opts?.requestType) where.requestType = opts.requestType;
+    if (opts?.status) where.status = opts.status;
+
+    const [items, total] = await Promise.all([
+      this.prisma.approvalEmailDispatch.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        select: {
+          id: true,
+          companyId: true,
+          employeeId: true,
+          requestType: true,
+          requestId: true,
+          provider: true,
+          authenticatedSender: true,
+          toRecipients: true,
+          ccRecipients: true,
+          subject: true,
+          status: true,
+          attemptCount: true,
+          lastErrorCode: true,
+          safeErrorMessage: true,
+          sentAt: true,
+          createdAt: true,
+          employee: { select: { firstName: true, lastName: true, employeeCode: true } },
+        },
+      }),
+      this.prisma.approvalEmailDispatch.count({ where }),
+    ]);
+    return { items, total, page, pageSize };
+  }
+
+  async retryDispatch(dispatchId: string, companyId: string, userId: string) {
+    const groupWide = await isGroupWideUser(this.prisma, userId);
+    const job = await this.prisma.approvalEmailDispatch.findFirst({
+      where: groupWide ? { id: dispatchId } : { id: dispatchId, companyId },
+    });
+    if (!job) throw new BadRequestException('Dispatch log not found');
+    if (job.status !== 'FAILED' && job.status !== 'SKIPPED' && job.status !== 'RETRYING') {
+      throw new BadRequestException(`Cannot retry dispatch in status ${job.status}`);
+    }
+
+    const conn = await this.prisma.employeeEmailConnection.findUnique({
+      where: { employeeId: job.employeeId },
+    });
+    if (!conn || conn.status !== 'CONNECTED') {
+      throw new BadRequestException('Employee mailbox must be CONNECTED before retrying');
+    }
+
+    await this.prisma.approvalEmailDispatch.update({
+      where: { id: job.id },
+      data: {
+        connectionId: conn.id,
+        provider: conn.provider,
+        authenticatedSender: conn.normalizedEmail,
+        status: 'PENDING',
+        nextRetryAt: new Date(),
+        attemptCount: 0,
+        lastErrorCode: null,
+        safeErrorMessage: null,
+      },
+    });
+    return this.processDispatchJob(job.id);
+  }
+}
