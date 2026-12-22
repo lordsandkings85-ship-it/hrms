@@ -424,7 +424,7 @@ model EmailApprovalToken {
   company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
   employee       Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
-  @@index([requestType, requestId, consumedAt, invalidatedAt])
+  @@index([requestType, requestId, consumedAt, invalidatedAt], map: "EmailApprovalToken_req_status_idx")
   @@index([companyId, createdAt])
 }
 

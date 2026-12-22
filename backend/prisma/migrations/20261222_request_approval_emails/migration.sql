@@ -56,7 +56,7 @@ CREATE TABLE `EmailApprovalToken` (
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
   UNIQUE INDEX `EmailApprovalToken_tokenHash_key`(`tokenHash`),
-  INDEX `EmailApprovalToken_requestType_requestId_consumedAt_invalidatedAt_idx`(`requestType`, `requestId`, `consumedAt`, `invalidatedAt`),
+  INDEX `EmailApprovalToken_req_status_idx`(`requestType`, `requestId`, `consumedAt`, `invalidatedAt`),
   INDEX `EmailApprovalToken_companyId_createdAt_idx`(`companyId`, `createdAt`),
   PRIMARY KEY (`id`),
   CONSTRAINT `EmailApprovalToken_dispatchId_fkey` FOREIGN KEY (`dispatchId`) REFERENCES `ApprovalEmailDispatch`(`id`) ON DELETE CASCADE ON UPDATE CASCADE,
