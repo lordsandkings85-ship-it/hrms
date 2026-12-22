@@ -6,6 +6,7 @@ import { CurrentUser, AuthUser } from '../../../common/decorators/current-user.d
 import { EmailConnectionService } from '../services/email-connection.service';
 import { ResendOtpService } from '../services/resend-otp.service';
 import { EmailDeliveryQueueService } from '../services/email-delivery-queue.service';
+import { RequestApprovalEmailService } from '../services/request-approval-email.service';
 import { RequestOtpDto, UpdateEmployeeCcDto, VerifyOtpDto } from '../dto/email-integration.dto';
 import { deriveBackendCallbackUri, MailboxProvider } from '../email-integration.config';
 
@@ -42,6 +43,7 @@ export class EmailIntegrationController {
     private connections: EmailConnectionService,
     private otpService: ResendOtpService,
     private queue: EmailDeliveryQueueService,
+    private requestApprovals: RequestApprovalEmailService,
   ) {}
 
   @UseGuards(JwtAuthGuard)
@@ -189,8 +191,44 @@ export class EmailIntegrationController {
 
   @UseGuards(JwtAuthGuard)
   @Post('test')
-  sendTest(@CurrentUser() user: AuthUser) {
-    return this.queue.sendTestEmail(user.userId);
+  async sendTest(
+    @CurrentUser() user: AuthUser,
+    @Body() body?: { kind?: 'report' | 'leave' | 'both' },
+  ) {
+    const kind = body?.kind || 'both';
+    if (kind === 'leave') {
+      const ctx = await this.connections.resolveEmployeeContext(user.userId);
+      return this.requestApprovals.sendTestLeaveEmail({
+        companyId: ctx.companyId,
+        actorUserId: user.userId,
+        employeeId: ctx.employee.id,
+      });
+    }
+
+    const reportRes = await this.queue.sendTestEmail(user.userId);
+    let leaveTest: any = null;
+    if (kind === 'both') {
+      const ctx = await this.connections.resolveEmployeeContext(user.userId);
+      leaveTest = await this.requestApprovals
+        .sendTestLeaveEmail({
+          companyId: ctx.companyId,
+          actorUserId: user.userId,
+          employeeId: ctx.employee.id,
+        })
+        .catch((err) => ({ ok: false, error: err?.message || 'Leave test failed' }));
+    }
+    return { ...reportRes, leaveTest };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('test-leave')
+  async sendTestLeave(@CurrentUser() user: AuthUser) {
+    const ctx = await this.connections.resolveEmployeeContext(user.userId);
+    return this.requestApprovals.sendTestLeaveEmail({
+      companyId: ctx.companyId,
+      actorUserId: user.userId,
+      employeeId: ctx.employee.id,
+    });
   }
 
   @UseGuards(JwtAuthGuard)

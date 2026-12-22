@@ -1548,7 +1548,12 @@ export const emailIntegrationApi = {
       body: JSON.stringify(provider ? { provider } : {}),
     }),
   disconnect: () => api<any>('/email-integration/disconnect', { method: 'POST' }),
-  sendTest: () => api<any>('/email-integration/test', { method: 'POST' }),
+  sendTest: (kind: 'report' | 'leave' | 'both' = 'both') =>
+    api<any>('/email-integration/test', {
+      method: 'POST',
+      body: JSON.stringify({ kind }),
+    }),
+  sendTestLeave: () => api<any>('/email-integration/test-leave', { method: 'POST' }),
   getCc: () => api<any>('/email-integration/cc'),
   updateCc: (data: { ccRecipients?: string[]; useCompanyDefaults?: boolean }) =>
     api<any>('/email-integration/cc', { method: 'PUT', body: JSON.stringify(data) }),

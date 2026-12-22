@@ -191,14 +191,33 @@ export default function EmailIntegrationPage() {
   });
 
   const testEmailMut = useMutation({
-    mutationFn: () => emailIntegrationApi.sendTest(),
+    mutationFn: () => emailIntegrationApi.sendTest('both'),
     onMutate: () => setInlineError(null),
     onSuccess: (res) => {
-      toastSuccess(`Test email (${res.status}) sent from ${res.from} to ${res.to}`);
+      const leaveOk = res?.leaveTest?.ok;
+      toastSuccess(
+        leaveOk
+          ? `Test Daily Report & Leave Request emails sent from ${res.from} to ${res.to} (No CC).`
+          : `Test email (${res.status}) sent from ${res.from} to ${res.to}`,
+      );
       qc.invalidateQueries({ queryKey: ['email-integration-status'] });
     },
     onError: (e: any) => {
       const msg = e?.message || 'Test email failed';
+      setInlineError(msg);
+      toastError(msg);
+    },
+  });
+
+  const testLeaveEmailMut = useMutation({
+    mutationFn: () => emailIntegrationApi.sendTestLeave(),
+    onMutate: () => setInlineError(null),
+    onSuccess: (res) => {
+      toastSuccess(`Test Leave email sent from ${res.from} to ${res.to?.join(', ')} (No CC).`);
+      qc.invalidateQueries({ queryKey: ['email-integration-status'] });
+    },
+    onError: (e: any) => {
+      const msg = e?.message || 'Test Leave email failed';
       setInlineError(msg);
       toastError(msg);
     },
@@ -369,11 +388,21 @@ export default function EmailIntegrationPage() {
               <button
                 type="button"
                 onClick={() => testEmailMut.mutate()}
-                disabled={testEmailMut.isPending}
+                disabled={testEmailMut.isPending || testLeaveEmailMut.isPending}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-60 cursor-pointer"
               >
                 {testEmailMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                 Send Test Email
+              </button>
+              <button
+                type="button"
+                onClick={() => testLeaveEmailMut.mutate()}
+                disabled={testLeaveEmailMut.isPending || testEmailMut.isPending}
+                title="Send a [TEST] Leave Request approval email only to hello@lordsandkingsagro.com (No CC)"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-indigo-500/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 disabled:opacity-60 cursor-pointer"
+              >
+                {testLeaveEmailMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
+                Test Leave Mail (No CC)
               </button>
               <button
                 type="button"
