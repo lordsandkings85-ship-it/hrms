@@ -88,17 +88,19 @@ export function initAutoUpdater(win: BrowserWindow): void {
   if (!app.isPackaged) return;
 
   app.whenReady().then(() => {
-    setTimeout(() => {
+    const initialTimer = setTimeout(() => {
       autoUpdater.checkForUpdates().catch((err) => {
         log.warn('Initial update check failed:', err.message);
       });
     }, 10_000);
+    initialTimer.unref?.();
 
     updateCheckInterval = setInterval(() => {
       autoUpdater.checkForUpdates().catch((err) => {
         log.warn('Periodic update check failed:', err.message);
       });
     }, CHECK_INTERVAL_MS);
+    updateCheckInterval.unref?.();
   });
 
   app.on('before-quit', () => {
@@ -110,14 +112,35 @@ export function initAutoUpdater(win: BrowserWindow): void {
 }
 
 export function checkForUpdatesNow(): void {
+  if (!app.isPackaged) {
+    sendToRenderer('updater:not-available');
+    return;
+  }
   autoUpdater.checkForUpdates().catch((err) => {
-    log.warn('Manual update check failed:', err.message);
+    const message = err?.message ?? 'Unable to check for updates.';
+    log.warn('Manual update check failed:', message);
+    sendToRenderer('updater:error', {
+      message: `Update check failed: ${message}`,
+      offline: /network|connection|timed ?out|ECONN|offline|failed to fetch/i.test(message),
+    });
   });
 }
 
 export function downloadUpdateNow(): void {
+  if (!app.isPackaged) {
+    sendToRenderer('updater:error', {
+      message: 'Update downloads are only available in packaged desktop builds.',
+      offline: false,
+    });
+    return;
+  }
   autoUpdater.downloadUpdate().catch((err) => {
-    log.warn('Update download failed:', err.message);
+    const message = err?.message ?? 'Unable to download update.';
+    log.warn('Update download failed:', message);
+    sendToRenderer('updater:error', {
+      message: `Download failed: ${message}`,
+      offline: /network|connection|timed ?out|ECONN|offline|failed to fetch/i.test(message),
+    });
   });
 }
 
@@ -128,5 +151,5 @@ export function installUpdate(): void {
     shell.openExternal('https://github.com/lordsandkings85-ship-it/hrms/releases/latest');
     return;
   }
-  setImmediate(() => autoUpdater.quitAndInstall());
+  setImmediate(() => autoUpdater.quitAndInstall(false, true));
 }

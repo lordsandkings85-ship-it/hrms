@@ -1,11 +1,17 @@
 import { Download, Check, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { useUpdateState } from '../update/useUpdateState';
 import { isElectron } from './TitleBar';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export default function UpdateBanner() {
   const { state, download, install } = useUpdateState();
   const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    if (state.status === 'downloaded') {
+      setVisible(true);
+    }
+  }, [state.status]);
 
   if (!isElectron() || !visible) return null;
 
