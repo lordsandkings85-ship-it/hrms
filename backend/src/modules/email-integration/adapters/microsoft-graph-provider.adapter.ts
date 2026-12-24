@@ -226,6 +226,9 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
         ...(req.cc.length > 0
           ? { ccRecipients: req.cc.map((address) => ({ emailAddress: { address } })) }
           : {}),
+        ...(req.replyTo
+          ? { replyTo: [{ emailAddress: { address: req.replyTo } }] }
+          : {}),
       },
       saveToSentItems: true,
     };

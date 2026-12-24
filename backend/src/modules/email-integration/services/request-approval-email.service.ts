@@ -542,6 +542,10 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       reason?: string | null;
     },
   ) {
+    const key = `${requestType}:${requestId}`;
+    // Capture before async awaits so confirmActionToken's finally block cannot clear this flag first.
+    const skipDecisionReply = this.activeConfirmKeys.has(key);
+
     try {
       await this.prisma.emailApprovalToken.updateMany({
         where: {
@@ -556,8 +560,7 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       // Best-effort cleanup
     }
 
-    const key = `${requestType}:${requestId}`;
-    if (decision && !this.activeConfirmKeys.has(key)) {
+    if (decision && !skipDecisionReply) {
       void this.sendDecisionReplyAfterHrmsAction(requestType, requestId, decision).catch(() => undefined);
     }
   }
@@ -1063,6 +1066,8 @@ export class RequestApprovalEmailService implements OnModuleInit, OnModuleDestro
       subject: rendered.subject,
       html: rendered.html,
       text: rendered.text,
+      employeeId: params.employeeId,
+      allowConnectedRecipientFallback: true,
     });
 
     await this.prisma.emailAuditLog

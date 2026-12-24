@@ -28,13 +28,16 @@ export interface SendFromManagementInput {
   html: string;
   text: string;
   displayName?: string;
+  employeeId?: string;
+  allowConnectedRecipientFallback?: boolean;
 }
 
 export interface ManagementSendResult {
   sent: boolean;
   fromEmail: string;
   toEmail: string;
-  transport?: 'OAUTH' | 'RESEND' | 'SMTP';
+  replyToEmail?: string;
+  transport?: 'OAUTH' | 'RESEND' | 'SMTP' | 'EMPLOYEE_OAUTH';
   error?: string;
 }
 
@@ -385,6 +388,50 @@ export class ManagementReplyMailerService {
             errors.push(`SMTP(${smtpHost}:${smtpPort}): ${msg}`);
           }
         }
+      }
+    }
+
+    // HTTPS fallback when no central management sender (hello@ OAuth / Resend / reachable SMTP)
+    // is configured: send the decision confirmation to the employee's own connected OAuth mailbox
+    // with Reply-To: hello@lordsandkingsagro.com so employees still get their Inbox confirmation.
+    if (input.allowConnectedRecipientFallback && this.prisma.employeeEmailConnection?.findFirst) {
+      try {
+        const empConn = input.employeeId
+          ? await this.prisma.employeeEmailConnection.findFirst({
+              where: { employeeId: input.employeeId, status: 'CONNECTED' },
+              orderBy: { connectedAt: 'desc' },
+            })
+          : await this.prisma.employeeEmailConnection.findFirst({
+              where: { normalizedEmail: toEmail, status: 'CONNECTED' },
+              orderBy: { connectedAt: 'desc' },
+            });
+
+        if (empConn?.id) {
+          const { accessToken, email, provider } = await this.connections.getValidAccessToken(
+            empConn.id,
+          );
+          const adapter = this.connections.getAdapter(provider);
+          await adapter.sendMessage({
+            accessToken,
+            authenticatedFrom: email,
+            fromDisplayName: `Workora HRMS (${fromEmail})`,
+            replyTo: fromEmail,
+            to: [toEmail],
+            cc: [],
+            subject: input.subject,
+            html: input.html,
+            text: input.text,
+          });
+          return {
+            sent: true,
+            fromEmail: email,
+            replyToEmail: fromEmail,
+            toEmail,
+            transport: 'EMPLOYEE_OAUTH',
+          };
+        }
+      } catch (err: any) {
+        errors.push(`EmployeeOAuth(${toEmail}): ${err?.message || err}`);
       }
     }
 

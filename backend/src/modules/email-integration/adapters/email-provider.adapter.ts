@@ -30,6 +30,7 @@ export interface ProviderSendRequest {
   accessToken: string;
   authenticatedFrom: string;
   fromDisplayName?: string;
+  replyTo?: string;
   to: string[];
   cc: string[];
   subject: string;

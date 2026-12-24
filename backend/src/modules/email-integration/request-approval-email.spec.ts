@@ -1,6 +1,7 @@
 import { TokenCryptoService } from './services/token-crypto.service';
 import { ApprovalActionRegistryService } from './services/approval-action-registry.service';
 import { RequestApprovalEmailService } from './services/request-approval-email.service';
+import { ManagementReplyMailerService } from './services/management-reply-mailer.service';
 import { renderRequestApprovalEmail } from './templates/request-approval-email.template';
 
 describe('RequestApprovalEmailService & Templates', () => {
@@ -277,6 +278,8 @@ describe('RequestApprovalEmailService & Templates', () => {
     expect(sentArgs.authenticatedFrom).toBe('lak1801@gmail.com');
     expect(sentArgs.to).toEqual(['hello@lordsandkingsagro.com']);
     expect(sentArgs.cc).toEqual(['chidambaram.ms@gmail.com', 'mickyrocky@gmail.com']);
+    // No extra Inbox confirmation copy on submit — request stays in employee's Sent box
+    expect(sendReplyMock).not.toHaveBeenCalled();
 
     const approveMatch = /review\?token=([^"&\s]+)/.exec(sentArgs.text.split('Accept Request: ')[1]);
     const rejectMatch = /review\?token=([^"&\s]+)/.exec(sentArgs.text.split('Reject Request: ')[1]);
@@ -561,5 +564,60 @@ describe('RequestApprovalEmailService & Templates', () => {
     const confirm = await svc.confirmActionToken(rawApprove, 'Test approve OK');
     expect(confirm.ok).toBe(true);
     expect(confirm.summary?.status).toBe('approved');
+  });
+
+  it('delivers decision reply over HTTPS via connected personal mailbox fallback when central sender is unset', async () => {
+    const adapterSendMock = jest.fn().mockResolvedValue({ providerMessageId: 'emp-reply-1', deliveryStage: 'SENT' });
+    const prisma: any = {
+      integration: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      employeeEmailConnection: {
+        findFirst: jest.fn().mockImplementation(async ({ where }) => {
+          if (where?.normalizedEmail === 'hello@lordsandkingsagro.com') return null;
+          if (where?.employeeId === 'emp-42' && where?.status === 'CONNECTED') {
+            return {
+              id: 'conn-42',
+              employeeId: 'emp-42',
+              normalizedEmail: 'employee.personal@gmail.com',
+              provider: 'GMAIL',
+              status: 'CONNECTED',
+            };
+          }
+          return null;
+        }),
+      },
+    };
+    const connections: any = {
+      getValidAccessToken: jest.fn().mockResolvedValue({
+        accessToken: 'emp-tok',
+        email: 'employee.personal@gmail.com',
+        provider: 'GMAIL',
+      }),
+      getAdapter: jest.fn().mockReturnValue({ sendMessage: adapterSendMock }),
+    };
+
+    const mailer = new ManagementReplyMailerService(prisma, new TokenCryptoService(), connections);
+    const res = await mailer.sendFromManagement({
+      companyId: 'co-1',
+      toEmail: 'employee.personal@gmail.com',
+      employeeId: 'emp-42',
+      allowConnectedRecipientFallback: true,
+      subject: 'Re: [Workora Leave Request] Approved [APPROVED]',
+      html: '<p>Approved</p>',
+      text: 'Approved',
+    });
+
+    expect(res.sent).toBe(true);
+    expect(res.transport).toBe('EMPLOYEE_OAUTH');
+    expect(res.toEmail).toBe('employee.personal@gmail.com');
+    expect(res.replyToEmail).toBe('hello@lordsandkingsagro.com');
+    expect(adapterSendMock).toHaveBeenCalledTimes(1);
+    expect(adapterSendMock.mock.calls[0][0]).toMatchObject({
+      authenticatedFrom: 'employee.personal@gmail.com',
+      replyTo: 'hello@lordsandkingsagro.com',
+      to: ['employee.personal@gmail.com'],
+    });
   });
 });

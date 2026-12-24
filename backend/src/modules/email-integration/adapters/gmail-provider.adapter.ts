@@ -38,6 +38,7 @@ function buildMimeRawMessage(req: ProviderSendRequest): string {
     `From: ${fromHeader}`,
     `To: ${req.to.join(', ')}`,
     ...(req.cc.length > 0 ? [`Cc: ${req.cc.join(', ')}`] : []),
+    ...(req.replyTo ? [`Reply-To: ${req.replyTo.replace(/[\r\n]+/g, '').trim()}`] : []),
     `Subject: ${encodeHeaderUtf8(req.subject)}`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,

@@ -500,8 +500,9 @@ export class LeaveService implements OnModuleInit {
     ).then(async (res) => {
       await this.notifyEmployeeLeaveDecision(targetCompanyId, req, id, 'rejected', rejectReason);
       void this.approvalMail?.invalidateTokensForRequest('LEAVE', id, {
-        action: 'APPROVE',
+        action: 'REJECT',
         actorId: approverId,
+        reason: rejectReason ?? null,
       });
       return res;
     });

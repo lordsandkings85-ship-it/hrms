@@ -116,7 +116,7 @@ export class RequestApprovalActionController {
         const reply = result.replyEmail;
         const replyBoxHtml = reply
           ? reply.sent
-            ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;">Decision reply email sent from <strong>${escText(reply.fromEmail)}</strong> to <strong>${escText(reply.toEmail)}</strong>.</div>`
+            ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;">Decision confirmation email sent to <strong>${escText(reply.toEmail)}</strong>${reply.transport === 'EMPLOYEE_OAUTH' ? ` via connected personal mailbox (Reply-To: <strong>${escText(reply.replyToEmail || reply.fromEmail)}</strong>)` : ` from <strong>${escText(reply.fromEmail)}</strong>`}.</div>`
             : reply.toEmail
               ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;font-size:12px;color:#92400e;">Decision saved in HRMS. Reply email from ${escText(reply.fromEmail)} to ${escText(reply.toEmail)} was not delivered: ${escText(reply.error || 'Management Reply Sender not configured')}</div>`
               : ''
