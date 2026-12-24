@@ -193,6 +193,22 @@ describe('AttendanceService.approveRegularization', () => {
     expect(audit.toValue).toBeNull();
     expect(audit.notes).toContain('Original punch before correction');
   });
+
+  it('rejects re-approving an already processed regularization request', async () => {
+    const { service, prisma } = build();
+    prisma.regularizationRequest.findUnique.mockResolvedValueOnce({
+      id: 'r-1',
+      status: 'approved',
+      attendanceLogId: 'l-1',
+      employeeId: 'e-1',
+      employee: { id: 'e-1', companyId: 'c-1' },
+      attendanceLog: { id: 'l-1', date: new Date('2026-09-04') },
+    });
+    await expect(service.approveRegularization('r-1', 'c-1', 'approver')).rejects.toThrow(
+      'already processed',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
 });
 
 describe('AttendanceService.monthlyWorkdaySummaries', () => {

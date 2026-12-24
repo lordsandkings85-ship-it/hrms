@@ -412,10 +412,13 @@ export class ShiftsService implements OnModuleInit {
       where: groupWide ? { id } : { id, companyId },
     });
     if (!req) throw new NotFoundException('Shift change request not found');
+    if (req.status && req.status !== 'pending') {
+      throw new BadRequestException('Shift change request is already processed');
+    }
 
     await this.prisma.$transaction([
       this.prisma.shiftChangeRequest.update({
-        where: { id },
+        where: { id, status: 'pending' },
         data: { status: 'approved', approvedBy: approverId },
       }),
       this.prisma.shiftAssignment.create({
@@ -435,8 +438,11 @@ export class ShiftsService implements OnModuleInit {
       where: groupWide ? { id } : { id, companyId },
     });
     if (!req) throw new NotFoundException('Shift change request not found');
+    if (req.status && req.status !== 'pending') {
+      throw new BadRequestException('Shift change request is already processed');
+    }
     const updated = await this.prisma.shiftChangeRequest.update({
-      where: { id },
+      where: { id, status: 'pending' },
       data: { status: 'rejected', approvedBy: approverId },
     });
     void this.approvalMail?.invalidateTokensForRequest('SHIFT_CHANGE', id, {

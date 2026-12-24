@@ -153,20 +153,30 @@ export class EmployeeServicesService implements OnModuleInit {
   }
 
   async setCompOffStatus(id: string, companyId: string, status: string, approverId: string) {
+    const groupWide = await isGroupWideUser(this.prisma, approverId);
+    const existing = await this.prisma.compOffRequest.findFirst({
+      where: groupWide ? { id } : { id, companyId },
+    });
+    if (!existing) throw new NotFoundException('Comp-off request not found');
+    if (existing.status && existing.status !== 'pending') {
+      throw new BadRequestException('Comp-off request is already processed');
+    }
+
+    const targetCompanyId = existing.companyId || companyId;
     const res = await this.prisma.compOffRequest.updateMany({
-      where: { id, companyId },
+      where: { id, companyId: targetCompanyId, status: 'pending' },
       data: { status, approvedBy: approverId },
     });
-    if (!res.count) throw new NotFoundException('Comp-off request not found');
-    const compOff = await this.prisma.compOffRequest.findFirst({ where: { id, companyId } });
+    if (!res.count) throw new BadRequestException('Comp-off request is already processed');
+    const compOff = await this.prisma.compOffRequest.findUnique({ where: { id } });
 
     if (compOff && status === 'approved') {
-      const year = compOff.date.getFullYear();
+      const year = compOff.date.getUTCFullYear();
       // Rule 3 — prefer consuming an automatic Comp Off credit (e.g. second Saturday work).
       // This avoids double-counting: the credit was already entered in the ledger at check-out.
       const availableCredit = await this.prisma.compOffBalance.findFirst({
         where: {
-          companyId,
+          companyId: targetCompanyId,
           employeeId: compOff.employeeId,
           status: 'AVAILABLE',
           consumedAmount: 0,
@@ -190,11 +200,11 @@ export class EmployeeServicesService implements OnModuleInit {
         // Legacy fallback — no automatic credit available (e.g. manual claim for company holiday):
         // grant a day to the "Compensatory Off" leave balance as before.
         let leaveType = await this.prisma.leaveType.findFirst({
-          where: { companyId, name: { contains: 'ompensatory' } },
+          where: { companyId: targetCompanyId, name: { contains: 'ompensatory' } },
         });
         if (!leaveType) {
           leaveType = await this.prisma.leaveType.create({
-            data: { companyId, name: 'Compensatory Off', paid: true },
+            data: { companyId: targetCompanyId, name: 'Compensatory Off', paid: true },
           });
         }
         await this.prisma.leaveBalance.upsert({
@@ -284,10 +294,22 @@ export class EmployeeServicesService implements OnModuleInit {
     });
   }
   async setOvertimeStatus(id: string, companyId: string, status: string, approverId: string) {
+    const groupWide = await isGroupWideUser(this.prisma, approverId);
+    const existing = await this.prisma.overtimeRequest.findFirst({
+      where: groupWide ? { id } : { id, companyId },
+    });
+    if (!existing) throw new NotFoundException('Overtime request not found');
+    if (existing.status && existing.status !== 'pending') {
+      throw new BadRequestException('Overtime request is already processed');
+    }
+
+    const targetCompanyId = existing.companyId || companyId;
     const res = await this.prisma.overtimeRequest.updateMany({
-      where: { id, companyId },
+      where: { id, companyId: targetCompanyId, status: 'pending' },
       data: { status, approvedBy: approverId },
     });
+    if (!res.count) throw new BadRequestException('Overtime request is already processed');
+
     if (status === 'approved' || status === 'rejected') {
       void this.approvalMail?.invalidateTokensForRequest('OVERTIME', id, {
         action: status === 'approved' ? 'APPROVE' : 'REJECT',
@@ -296,8 +318,7 @@ export class EmployeeServicesService implements OnModuleInit {
     } else {
       void this.approvalMail?.invalidateTokensForRequest('OVERTIME', id);
     }
-    if (!res.count) throw new NotFoundException('Overtime request not found');
-    return this.prisma.overtimeRequest.findFirst({ where: { id, companyId } });
+    return this.prisma.overtimeRequest.findUnique({ where: { id } });
   }
 
   // ---------- Optional Holiday ----------

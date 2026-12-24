@@ -518,4 +518,72 @@ describe('Gmail & Microsoft adapters + HTML escaping + Checkout non-blocking que
       process.env = { ...prevEnv };
     }
   });
+
+  it('allows group-wide admin to disconnect a sibling company mailbox while blocking non-group cross-company admin', async () => {
+    const updatedRows: any[] = [];
+    const auditLogs: any[] = [];
+    const prisma: any = {
+      employeeEmailConnection: {
+        findUnique: jest.fn(async ({ where }: any) =>
+          where.employeeId === 'emp-sibling'
+            ? {
+                id: 'conn-sib',
+                employeeId: 'emp-sibling',
+                companyId: 'co-sibling',
+                provider: 'GMAIL',
+                status: 'CONNECTED',
+              }
+            : null,
+        ),
+        update: jest.fn(async ({ data }: any) => {
+          updatedRows.push(data);
+          return data;
+        }),
+      },
+      user: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          if (where.id === 'super-admin-1') {
+            return { isSuperAdmin: true, role: { isSystem: true, name: 'Super Admin' } };
+          }
+          return { isSuperAdmin: false, role: { isSystem: false, name: 'HR Manager' } };
+        }),
+      },
+      emailAuditLog: {
+        create: jest.fn(async ({ data }: any) => {
+          auditLogs.push(data);
+          return data;
+        }),
+      },
+      $transaction: jest.fn(async (ops: any[]) => ops),
+    };
+
+    const svc = new EmailConnectionService(
+      prisma,
+      new TokenCryptoService(),
+      new GmailProviderAdapter(),
+      new MicrosoftGraphProviderAdapter(),
+    );
+
+    await expect(
+      svc.disconnectEmployeeMailbox({
+        employeeId: 'emp-sibling',
+        companyId: 'co-parent',
+        actorId: 'local-admin-1',
+        isAdminAction: true,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    const okRes = await svc.disconnectEmployeeMailbox({
+      employeeId: 'emp-sibling',
+      companyId: 'co-parent',
+      actorId: 'super-admin-1',
+      isAdminAction: true,
+      reason: 'Admin cleanup',
+    });
+
+    expect(okRes).toEqual({ disconnected: true, status: 'DISCONNECTED' });
+    expect(updatedRows[0].status).toBe('DISCONNECTED');
+    expect(auditLogs[0].companyId).toBe('co-sibling');
+    expect(auditLogs[0].employeeId).toBe('emp-sibling');
+  });
 });

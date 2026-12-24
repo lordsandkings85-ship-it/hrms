@@ -215,6 +215,7 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
   }
 
   async sendMessage(req: ProviderSendRequest): Promise<ProviderSendResult> {
+    const replyTo = req.replyTo?.replace(/[\r\n]+/g, '').trim();
     const payload = {
       message: {
         subject: req.subject,
@@ -226,9 +227,7 @@ export class MicrosoftGraphProviderAdapter implements EmailProviderAdapter {
         ...(req.cc.length > 0
           ? { ccRecipients: req.cc.map((address) => ({ emailAddress: { address } })) }
           : {}),
-        ...(req.replyTo
-          ? { replyTo: [{ emailAddress: { address: req.replyTo } }] }
-          : {}),
+        ...(replyTo ? { replyTo: [{ emailAddress: { address: replyTo } }] } : {}),
       },
       saveToSentItems: true,
     };

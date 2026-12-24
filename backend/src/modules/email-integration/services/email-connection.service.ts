@@ -21,6 +21,7 @@ import {
 import { EmailProviderAdapter, EmailProviderError, ProviderOAuthCredentials } from '../adapters/email-provider.adapter';
 import { GmailProviderAdapter } from '../adapters/gmail-provider.adapter';
 import { MicrosoftGraphProviderAdapter } from '../adapters/microsoft-graph-provider.adapter';
+import { isGroupWideUser } from '../../../utils/group-access.util';
 import { TokenCryptoService } from './token-crypto.service';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -862,23 +863,33 @@ export class EmailConnectionService {
     isAdminAction?: boolean;
     reason?: string;
   }) {
-    const conn = await this.prisma.employeeEmailConnection.findUnique({
+    let conn = await this.prisma.employeeEmailConnection.findUnique({
       where: { employeeId: params.employeeId },
     });
+    if (!conn && params.isAdminAction) {
+      conn = await this.prisma.employeeEmailConnection.findUnique({
+        where: { id: params.employeeId },
+      });
+    }
     if (!conn) {
       return { disconnected: true };
     }
-    if (conn.companyId !== params.companyId) {
+    const groupWide = params.isAdminAction
+      ? await isGroupWideUser(this.prisma, params.actorId)
+      : false;
+    if (!groupWide && conn.companyId !== params.companyId) {
       throw new ForbiddenException('Mailbox does not belong to this company');
     }
 
     const adapter = this.getAdapter((conn.provider === 'MICROSOFT' ? 'MICROSOFT' : 'GMAIL') as MailboxProvider);
     try {
-      const token = conn.encryptedRefreshToken
-        ? this.cryptoSvc.decrypt(conn.encryptedRefreshToken)
-        : conn.encryptedAccessToken
-          ? this.cryptoSvc.decrypt(conn.encryptedAccessToken)
-          : null;
+      let encryptedToken: string | null = null;
+      if (conn.encryptedRefreshToken) {
+        encryptedToken = conn.encryptedRefreshToken;
+      } else if (conn.encryptedAccessToken) {
+        encryptedToken = conn.encryptedAccessToken;
+      }
+      const token = encryptedToken ? this.cryptoSvc.decrypt(encryptedToken) : null;
       await adapter.revokeAuthorization(token);
     } catch {
       // Ignore decryption/remote revoke failures during explicit disconnect
@@ -903,8 +914,8 @@ export class EmailConnectionService {
       this.prisma.emailAuditLog.create({
         data: {
           actorId: params.actorId,
-          companyId: params.companyId,
-          employeeId: params.employeeId,
+          companyId: conn.companyId,
+          employeeId: conn.employeeId,
           action: params.isAdminAction ? 'ADMIN_MAILBOX_DISCONNECTED' : 'MAILBOX_DISCONNECTED',
           metadata: { provider: conn.provider, reason: params.reason || null },
         },
@@ -1034,11 +1045,12 @@ export class EmailConnectionService {
         : [FIXED_PRIMARY_TO_EMAIL];
 
     // Never send emails to CC recipients when company Test Mode is enabled.
-    const cc = bundle.settings.testMode
-      ? []
-      : bundle.settings.employeeCanEditCc && empSettings && !empSettings.useCompanyDefaults
-        ? empRows.map((r) => r.email)
-        : bundle.defaultCc;
+    let cc = bundle.defaultCc;
+    if (bundle.settings.testMode) {
+      cc = [];
+    } else if (bundle.settings.employeeCanEditCc && empSettings && !empSettings.useCompanyDefaults) {
+      cc = empRows.map((r) => r.email);
+    }
 
     const autoSendEnabled =
       bundle.settings.autoSendEnabled && (empSettings?.autoSendEnabled ?? true);

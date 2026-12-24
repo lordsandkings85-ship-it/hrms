@@ -260,13 +260,12 @@ export default function MyViewAttendancePage() {
                       </span>
                     ) : (
                       <span className="text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full border bg-green-500/10 text-green-400 border-green-500/20">
-                        {row.offDayWorked
-                          ? 'Weekly Off Worked'
-                          : row.permission
-                            ? 'Present / Permission'
-                            : row.status === 'late'
-                              ? (row.lateLop ? 'Late / Half LOP' : 'Late')
-                              : 'Regular'}
+                        {(() => {
+                          if (row.offDayWorked) return 'Weekly Off Worked';
+                          if (row.permission) return 'Present / Permission';
+                          if (row.status === 'late') return row.lateLop ? 'Late / Half LOP' : 'Late';
+                          return 'Regular';
+                        })()}
                       </span>
                     )}
                   </div>

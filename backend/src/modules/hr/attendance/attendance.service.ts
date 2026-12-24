@@ -2508,6 +2508,9 @@ export class AttendanceService implements OnModuleInit {
     });
     if (!req) throw new NotFoundException('Regularization request not found');
     if (!groupWide && req.employee.companyId !== companyId) throw new ForbiddenException('Request does not belong to this company');
+    if (req.status && req.status !== 'pending') {
+      throw new BadRequestException('Regularization request is already processed');
+    }
 
     const targetCompanyId = req.employee.companyId || companyId;
 
@@ -2523,7 +2526,7 @@ export class AttendanceService implements OnModuleInit {
       };
       const tx: any[] = [
         this.prisma.regularizationRequest.update({
-          where: { id: requestId },
+          where: { id: requestId, status: 'pending' },
           data: { status: 'approved', approverId, resolutionNote: resolutionNote ?? null },
         }),
         this.prisma.attendanceLog.update({
@@ -2653,7 +2656,7 @@ export class AttendanceService implements OnModuleInit {
 
     const txResult = await this.prisma.$transaction([
       this.prisma.regularizationRequest.update({
-        where: { id: requestId },
+        where: { id: requestId, status: 'pending' },
         data: { status: 'approved', approverId, resolutionNote: resolutionNote ?? null },
       }),
       this.prisma.attendanceLog.update({
@@ -2692,12 +2695,15 @@ export class AttendanceService implements OnModuleInit {
     });
     if (!req) throw new NotFoundException('Regularization request not found');
     if (!groupWide && req.employee.companyId !== companyId) throw new ForbiddenException('Request does not belong to this company');
+    if (req.status && req.status !== 'pending') {
+      throw new BadRequestException('Regularization request is already processed');
+    }
 
     const targetCompanyId = req.employee.companyId || companyId;
 
     const txResult = await this.prisma.$transaction([
       this.prisma.regularizationRequest.update({
-        where: { id: requestId },
+        where: { id: requestId, status: 'pending' },
         data: { status: 'rejected', approverId, resolutionNote: resolutionNote ?? null },
       }),
       this.prisma.attendanceLog.update({

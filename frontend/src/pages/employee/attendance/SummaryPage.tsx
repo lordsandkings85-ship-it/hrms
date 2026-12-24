@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
-  AlertTriangle,
   Building2,
   Calendar as CalendarIcon,
   CheckCircle2,
@@ -28,6 +27,12 @@ import { getServerMonth, getServerYear } from '../../../utils/serverTime';
 import { fmtTime12 } from '../../../utils/formatDate';
 import { CheckInPhotoButton, CheckInPhotoModal } from '../../../components/attendance/CheckInPhotoModal';
 import {
+  AttendanceStatusBadge,
+  calcWorkedMins,
+  CheckoutTypeBadge,
+  useIsAttendanceAdmin,
+} from '../../../components/attendance/attendanceBadges';
+import {
   DirectionalSlideContainer,
   ExpandButton,
   ExpandableCard,
@@ -41,28 +46,10 @@ import {
   type MonthlySummaryRow,
 } from './monthlyAttendanceExport';
 
-function useIsAdmin() {
-  const { user } = useAuthStore();
-  const role = user?.role?.name?.toLowerCase() || '';
-  return (
-    !!user?.isSuperAdmin ||
-    !!user?.role?.isSystem ||
-    ['admin', 'hr', 'human resource', 'manager'].some((r) => role.includes(r))
-  );
-}
-
 const fmtHours = (mins: number) => {
   if (!mins) return '--';
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 };
-
-function calcWorkedMins(checkIn?: string | null, checkOut?: string | null): number {
-  if (!checkIn || !checkOut) return 0;
-  const a = new Date(checkIn).getTime();
-  const b = new Date(checkOut).getTime();
-  if (Number.isNaN(a) || Number.isNaN(b) || b <= a) return 0;
-  return Math.round((b - a) / 60000);
-}
 
 function MonthYearStepper({
   year,
@@ -151,68 +138,6 @@ function MonthYearStepper({
         <ChevronRight size={15} aria-hidden="true" />
       </button>
     </div>
-  );
-}
-
-const STATUS_BADGE_MAP: Record<string, { bg: string; border: string; text: string }> = {
-  present: { bg: 'var(--success-bg)', border: 'var(--success-border)', text: 'var(--success-text)' },
-  late: { bg: 'var(--warning-bg)', border: 'var(--warning-border)', text: 'var(--warning-text)' },
-  absent: { bg: 'var(--danger-bg)', border: 'var(--danger-border)', text: 'var(--danger-text)' },
-  half_day: { bg: 'var(--info-bg)', border: 'var(--info-border)', text: 'var(--info-text)' },
-  on_leave: { bg: 'rgba(99,102,241,0.12)', border: 'rgba(99,102,241,0.28)', text: '#6366F1' },
-  paid_holiday: { bg: 'rgba(139,92,246,0.12)', border: 'rgba(139,92,246,0.28)', text: '#7C3AED' },
-};
-
-function DetailStatusBadge({ row }: { row: any }) {
-  const label = row.offDayWorked
-    ? 'Weekly Off Worked'
-    : row.permission
-      ? 'Present / Permission'
-      : row.status === 'late' && row.lateLop
-        ? 'Late / Half LOP'
-        : row.status === 'paid_holiday'
-          ? 'Paid Holiday'
-          : (row.status || '').replace(/_/g, ' ');
-
-  const toneKey = row.offDayWorked
-    ? 'present'
-    : row.permission
-      ? 'present'
-      : row.status === 'late' && row.lateLop
-        ? 'late'
-        : row.status || 'present';
-
-  const palette = STATUS_BADGE_MAP[toneKey] || {
-    bg: 'var(--surface-alt)',
-    border: 'var(--border)',
-    text: 'var(--text-secondary)',
-  };
-
-  return (
-    <span
-      className="inline-flex items-center text-[10px] px-2.5 py-0.5 rounded-full border font-bold uppercase tracking-wider whitespace-nowrap"
-      style={{ background: palette.bg, borderColor: palette.border, color: palette.text }}
-    >
-      {label}
-      {row.holiday && row.status === 'paid_holiday' ? ` · ${row.holiday}` : ''}
-    </span>
-  );
-}
-
-function DetailCheckoutBadge({ type }: { type?: string | null }) {
-  const isNoWork = type === 'NO_WORK';
-  return (
-    <span
-      className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border font-bold uppercase tracking-wider whitespace-nowrap"
-      style={{
-        background: isNoWork ? 'var(--warning-bg)' : 'var(--surface-alt)',
-        borderColor: isNoWork ? 'var(--warning-border)' : 'var(--border)',
-        color: isNoWork ? 'var(--warning-text)' : 'var(--text-secondary)',
-      }}
-    >
-      {isNoWork ? <AlertTriangle size={10} aria-hidden="true" /> : <CheckCircle2 size={10} aria-hidden="true" />}
-      {isNoWork ? 'No Work' : 'Normal'}
-    </span>
   );
 }
 
@@ -796,7 +721,7 @@ function AdminSummary() {
       header: 'Checkout',
       render: (r: any) => (
         <div className="flex items-center gap-1.5">
-          <DetailCheckoutBadge type={r.checkoutType} />
+          <CheckoutTypeBadge type={r.checkoutType} />
           {r.dailyWorkReport?.content && (
             <button
               type="button"
@@ -838,7 +763,7 @@ function AdminSummary() {
       header: 'Status',
       sortable: true,
       sortValue: (r: any) => (r.status || '').toString(),
-      render: (r: any) => <DetailStatusBadge row={r} />,
+      render: (r: any) => <AttendanceStatusBadge row={r} fallbackStatus="" />,
     },
   ];
 
@@ -1658,7 +1583,7 @@ function EmployeeSummary() {
                     header: 'Checkout',
                     render: (r: any) => (
                       <div className="flex items-center gap-1.5">
-                        <DetailCheckoutBadge type={r.checkoutType} />
+                        <CheckoutTypeBadge type={r.checkoutType} />
                         {r.dailyWorkReport?.content && (
                           <button
                             type="button"
@@ -1699,7 +1624,7 @@ function EmployeeSummary() {
                     header: 'Status',
                     sortable: true,
                     sortValue: (r: any) => (r.status || '').toString(),
-                    render: (r: any) => <DetailStatusBadge row={r} />,
+                    render: (r: any) => <AttendanceStatusBadge row={r} fallbackStatus="" />,
                   },
                 ]}
                 data={detailRows}
@@ -1752,5 +1677,5 @@ function EmployeeSummary() {
 }
 
 export default function SummaryPage() {
-  return useIsAdmin() ? <AdminSummary /> : <EmployeeSummary />;
+  return useIsAttendanceAdmin() ? <AdminSummary /> : <EmployeeSummary />;
 }

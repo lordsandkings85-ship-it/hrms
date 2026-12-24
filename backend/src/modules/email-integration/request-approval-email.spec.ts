@@ -620,4 +620,64 @@ describe('RequestApprovalEmailService & Templates', () => {
       to: ['employee.personal@gmail.com'],
     });
   });
+
+  it('does not cross-fallback or use another company config when transportMode is pinned', async () => {
+    const adapterSendMock = jest.fn().mockResolvedValue({ providerMessageId: 'should-not-run', deliveryStage: 'SENT' });
+    const prisma: any = {
+      integration: {
+        findUnique: jest.fn().mockResolvedValue({
+          companyId: 'co-pinned',
+          provider: 'email_management_reply',
+          config: {
+            fromEmail: 'hello@lordsandkingsagro.com',
+            transportMode: 'RESEND',
+            smtpHost: 'smtp.hostinger.com',
+            smtpPort: 465,
+            smtpUser: 'hello@lordsandkingsagro.com',
+            encryptedSmtpPass: new TokenCryptoService().encrypt('secret-pass'),
+          },
+        }),
+        findFirst: jest.fn(),
+      },
+      employeeEmailConnection: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'conn-42',
+          employeeId: 'emp-42',
+          normalizedEmail: 'employee.personal@gmail.com',
+          provider: 'GMAIL',
+          status: 'CONNECTED',
+        }),
+      },
+    };
+    const mailServiceMock: any = { sendWithConfig: jest.fn() };
+    const connections: any = {
+      getValidAccessToken: jest.fn(),
+      getAdapter: jest.fn().mockReturnValue({ sendMessage: adapterSendMock }),
+    };
+
+    const mailer = new ManagementReplyMailerService(
+      prisma,
+      new TokenCryptoService(),
+      connections,
+      mailServiceMock,
+    );
+    const res = await mailer.sendFromManagement({
+      companyId: 'co-pinned',
+      toEmail: 'employee.personal@gmail.com',
+      employeeId: 'emp-42',
+      allowConnectedRecipientFallback: true,
+      subject: 'Pinned test',
+      html: '<p>Pinned</p>',
+      text: 'Pinned',
+    });
+
+    expect(res.sent).toBe(false);
+    expect(mailServiceMock.sendWithConfig).not.toHaveBeenCalled();
+    expect(adapterSendMock).not.toHaveBeenCalled();
+
+    // Also verify missing company config does NOT call prisma.integration.findFirst across tenants
+    prisma.integration.findUnique.mockResolvedValueOnce(null);
+    await mailer.getMaskedConfig('co-isolated');
+    expect(prisma.integration.findFirst).not.toHaveBeenCalled();
+  });
 });

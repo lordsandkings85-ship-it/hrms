@@ -296,20 +296,22 @@ export default function AdminEmailIntegrationPage() {
             {
               label: 'Google Gmail OAuth',
               ok: readiness.gmailConfigured,
-              note: readiness.gmailConfigured
-                ? readiness.gmailSource === 'ENV'
+              note: (() => {
+                if (!readiness.gmailConfigured) return 'Needs Client ID & Secret below';
+                return readiness.gmailSource === 'ENV'
                   ? 'Configured (Server Env)'
-                  : 'Configured (Admin DB)'
-                : 'Needs Client ID & Secret below',
+                  : 'Configured (Admin DB)';
+              })(),
             },
             {
               label: 'Microsoft Graph OAuth',
               ok: readiness.microsoftConfigured,
-              note: readiness.microsoftConfigured
-                ? readiness.microsoftSource === 'ENV'
+              note: (() => {
+                if (!readiness.microsoftConfigured) return 'Needs Client ID & Secret below';
+                return readiness.microsoftSource === 'ENV'
                   ? 'Configured (Server Env)'
-                  : 'Configured (Admin DB)'
-                : 'Needs Client ID & Secret below',
+                  : 'Configured (Admin DB)';
+              })(),
             },
             {
               label: 'Management Decision Reply',

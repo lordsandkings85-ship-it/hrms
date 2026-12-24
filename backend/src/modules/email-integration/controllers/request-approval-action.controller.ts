@@ -9,6 +9,47 @@ import {
   renderRequestActionReviewPage,
 } from '../templates/request-action-page.template';
 
+function resolveActionHeading(state: string): string {
+  if (state === 'ALREADY_PROCESSED') return 'Request Already Processed';
+  if (state === 'EXPIRED') return 'Approval Link Expired';
+  return 'Invalid Approval Link';
+}
+
+function resolveBadgeTone(status?: string | null): 'approved' | 'rejected' | 'muted' {
+  const lower = status?.toLowerCase();
+  if (lower === 'approved') return 'approved';
+  if (lower === 'rejected') return 'rejected';
+  return 'muted';
+}
+
+function escText(v?: string | null): string {
+  return String(v || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderReplyNoticeBox(reply?: {
+  sent: boolean;
+  toEmail?: string;
+  fromEmail?: string;
+  replyToEmail?: string;
+  transport?: string;
+  error?: string;
+} | null): string {
+  if (!reply) return '';
+  if (reply.sent) {
+    const via =
+      reply.transport === 'EMPLOYEE_OAUTH'
+        ? ` via connected personal mailbox (Reply-To: <strong>${escText(reply.replyToEmail || reply.fromEmail)}</strong>)`
+        : ` from <strong>${escText(reply.fromEmail)}</strong>`;
+    return `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;">Decision confirmation email sent to <strong>${escText(reply.toEmail)}</strong>${via}.</div>`;
+  }
+  if (!reply.toEmail) return '';
+  return `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;font-size:12px;color:#92400e;">Decision saved in HRMS. Reply email from ${escText(reply.fromEmail)} to ${escText(reply.toEmail)} was not delivered: ${escText(reply.error || 'Management Reply Sender not configured')}</div>`;
+}
+
 @Controller('email-integration/request-actions')
 export class RequestApprovalActionController {
   private readonly logger = new Logger(RequestApprovalActionController.name);
@@ -33,19 +74,9 @@ export class RequestApprovalActionController {
         const summary = view.summary;
         const html = renderRequestActionResultPage({
           ok: false,
-          heading:
-            view.state === 'ALREADY_PROCESSED'
-              ? 'Request Already Processed'
-              : view.state === 'EXPIRED'
-                ? 'Approval Link Expired'
-                : 'Invalid Approval Link',
+          heading: resolveActionHeading(view.state),
           badgeText: summary?.status ? summary.status.toUpperCase() : view.state,
-          badgeTone:
-            summary?.status?.toLowerCase() === 'approved'
-              ? 'approved'
-              : summary?.status?.toLowerCase() === 'rejected'
-                ? 'rejected'
-                : 'muted',
+          badgeTone: resolveBadgeTone(summary?.status),
           message:
             view.message ||
             (payload ? `${payload.employeeName}: ${payload.summaryLine}` : 'Link cannot be used.'),
@@ -107,20 +138,7 @@ export class RequestApprovalActionController {
 
       if (result.ok) {
         const isApproved = result.action === 'APPROVE';
-        const escText = (v?: string | null) =>
-          String(v || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-        const reply = result.replyEmail;
-        const replyBoxHtml = reply
-          ? reply.sent
-            ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;">Decision confirmation email sent to <strong>${escText(reply.toEmail)}</strong>${reply.transport === 'EMPLOYEE_OAUTH' ? ` via connected personal mailbox (Reply-To: <strong>${escText(reply.replyToEmail || reply.fromEmail)}</strong>)` : ` from <strong>${escText(reply.fromEmail)}</strong>`}.</div>`
-            : reply.toEmail
-              ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;font-size:12px;color:#92400e;">Decision saved in HRMS. Reply email from ${escText(reply.fromEmail)} to ${escText(reply.toEmail)} was not delivered: ${escText(reply.error || 'Management Reply Sender not configured')}</div>`
-              : ''
-          : '';
+        const replyBoxHtml = renderReplyNoticeBox(result.replyEmail);
         const html = renderRequestActionResultPage({
           ok: true,
           heading: isApproved ? 'Request Approved' : 'Request Rejected',
@@ -138,12 +156,7 @@ export class RequestApprovalActionController {
         ok: false,
         heading: result.alreadyProcessed ? 'Already Processed' : 'Could Not Complete Action',
         badgeText: result.summary?.status ? result.summary.status.toUpperCase() : 'NOTICE',
-        badgeTone:
-          result.summary?.status?.toLowerCase() === 'approved'
-            ? 'approved'
-            : result.summary?.status?.toLowerCase() === 'rejected'
-              ? 'rejected'
-              : 'muted',
+        badgeTone: resolveBadgeTone(result.summary?.status),
         message: result.message,
         frontendUrl: result.frontendUrl,
       });

@@ -61,14 +61,6 @@ export class ManagementReplyMailerService {
       if (row?.config && typeof row.config === 'object') {
         return row.config as unknown as StoredManagementReplyConfig;
       }
-      if (this.prisma.integration.findFirst) {
-        const anyRow = await this.prisma.integration.findFirst({
-          where: { provider: MANAGEMENT_REPLY_PROVIDER, status: 'connected' },
-        });
-        if (anyRow?.config && typeof anyRow.config === 'object') {
-          return anyRow.config as unknown as StoredManagementReplyConfig;
-        }
-      }
     } catch {
       return null;
     }
@@ -360,8 +352,12 @@ export class ManagementReplyMailerService {
       }
     }
 
-    const order: ('RESEND' | 'SMTP')[] =
-      mode === 'SMTP' ? ['SMTP', 'RESEND'] : ['RESEND', 'SMTP'];
+    const CHANNEL_ORDER: Record<ManagementReplyTransportMode, ('RESEND' | 'SMTP')[]> = {
+      RESEND: ['RESEND'],
+      SMTP: ['SMTP'],
+      AUTO: ['RESEND', 'SMTP'],
+    };
+    const order = CHANNEL_ORDER[mode];
 
     for (const channel of order) {
       if (channel === 'RESEND' && resendKey) {
@@ -391,10 +387,14 @@ export class ManagementReplyMailerService {
       }
     }
 
-    // HTTPS fallback when no central management sender (hello@ OAuth / Resend / reachable SMTP)
+    // HTTPS fallback only in AUTO mode when no central management sender (hello@ OAuth / Resend / reachable SMTP)
     // is configured: send the decision confirmation to the employee's own connected OAuth mailbox
     // with Reply-To: hello@lordsandkingsagro.com so employees still get their Inbox confirmation.
-    if (input.allowConnectedRecipientFallback && this.prisma.employeeEmailConnection?.findFirst) {
+    if (
+      mode === 'AUTO' &&
+      input.allowConnectedRecipientFallback &&
+      this.prisma.employeeEmailConnection?.findFirst
+    ) {
       try {
         const empConn = input.employeeId
           ? await this.prisma.employeeEmailConnection.findFirst({

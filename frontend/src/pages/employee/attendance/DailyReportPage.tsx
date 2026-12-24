@@ -26,6 +26,12 @@ import { Modal } from '../../../components/ui/Modal';
 import AbsentTodayPanel from '../../../components/attendance/AbsentTodayPanel';
 import { CheckInPhotoButton, CheckInPhotoModal } from '../../../components/attendance/CheckInPhotoModal';
 import {
+  AttendanceStatusBadge,
+  calcWorkedMins,
+  CheckoutTypeBadge,
+  useIsAttendanceAdmin,
+} from '../../../components/attendance/attendanceBadges';
+import {
   DirectionalSlideContainer,
   ExpandButton,
   ExpandableCard,
@@ -34,119 +40,6 @@ import {
 import { fmtTime12 } from '../../../utils/formatDate';
 import { getServerDate, getServerNow } from '../../../utils/serverTime';
 import { fmtDuration } from './monthlyAttendanceExport';
-
-function useIsAdmin() {
-  const { user } = useAuthStore();
-  const role = user?.role?.name?.toLowerCase() || '';
-  return (
-    !!user?.isSuperAdmin ||
-    !!user?.role?.isSystem ||
-    ['admin', 'hr', 'human resource', 'manager'].some((r) => role.includes(r))
-  );
-}
-
-const STATUS_BADGE_MAP: Record<string, { bg: string; border: string; text: string }> = {
-  present: {
-    bg: 'var(--success-bg)',
-    border: 'var(--success-border)',
-    text: 'var(--success-text)',
-  },
-  late: {
-    bg: 'var(--warning-bg)',
-    border: 'var(--warning-border)',
-    text: 'var(--warning-text)',
-  },
-  absent: {
-    bg: 'var(--danger-bg)',
-    border: 'var(--danger-border)',
-    text: 'var(--danger-text)',
-  },
-  half_day: {
-    bg: 'var(--info-bg)',
-    border: 'var(--info-border)',
-    text: 'var(--info-text)',
-  },
-  half_day_leave: {
-    bg: 'var(--info-bg)',
-    border: 'var(--info-border)',
-    text: 'var(--info-text)',
-  },
-  on_leave: {
-    bg: 'rgba(99,102,241,0.12)',
-    border: 'rgba(99,102,241,0.28)',
-    text: '#6366F1',
-  },
-  paid_holiday: {
-    bg: 'rgba(139,92,246,0.12)',
-    border: 'rgba(139,92,246,0.28)',
-    text: '#7C3AED',
-  },
-};
-
-function AttendanceStatusBadge({ row }: { row: any }) {
-  const label = row.offDayWorked
-    ? 'Weekly Off Worked'
-    : row.permission
-      ? 'Present / Permission'
-      : row.status === 'late' && row.lateLop
-        ? 'Late / Half LOP'
-        : row.status === 'paid_holiday'
-          ? 'Paid Holiday'
-          : (row.status || 'present').replace(/_/g, ' ');
-
-  const toneKey = row.offDayWorked
-    ? 'present'
-    : row.permission
-      ? 'present'
-      : row.status === 'late' && row.lateLop
-        ? 'late'
-        : row.status || 'present';
-
-  const palette = STATUS_BADGE_MAP[toneKey] || {
-    bg: 'var(--surface-alt)',
-    border: 'var(--border)',
-    text: 'var(--text-secondary)',
-  };
-
-  return (
-    <span
-      className="inline-flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full border font-bold uppercase tracking-wider whitespace-nowrap"
-      style={{
-        background: palette.bg,
-        borderColor: palette.border,
-        color: palette.text,
-      }}
-    >
-      {label}
-      {row.holiday && row.status === 'paid_holiday' ? ` · ${row.holiday}` : ''}
-    </span>
-  );
-}
-
-function CheckoutTypeBadge({ type }: { type?: string | null }) {
-  const isNoWork = type === 'NO_WORK';
-  return (
-    <span
-      className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border font-bold uppercase tracking-wider whitespace-nowrap"
-      style={{
-        background: isNoWork ? 'var(--warning-bg)' : 'var(--surface-alt)',
-        borderColor: isNoWork ? 'var(--warning-border)' : 'var(--border)',
-        color: isNoWork ? 'var(--warning-text)' : 'var(--text-secondary)',
-      }}
-    >
-      {isNoWork ? <AlertTriangle size={10} aria-hidden="true" /> : <CheckCircle2 size={10} aria-hidden="true" />}
-      {isNoWork ? 'No Work' : 'Normal'}
-    </span>
-  );
-}
-
-function calcWorkedMins(checkIn?: string | null, checkOut?: string | null): number {
-  if (!checkIn || !checkOut) return 0;
-  const a = new Date(checkIn).getTime();
-  const b = new Date(checkOut).getTime();
-  if (Number.isNaN(a) || Number.isNaN(b) || b <= a) return 0;
-  return Math.round((b - a) / 60000);
-}
 
 function fmtCompactDate(iso?: string | null): string {
   if (!iso) return '--';
@@ -1134,29 +1027,37 @@ function EmployeeDailyReport() {
       key: 'checkoutType',
       header: 'Checkout & Report',
       render: (r: any) => (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <CheckoutTypeBadge type={r.checkoutType} />
-          {r.dailyWorkReport?.content && (
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedReport({
-                  date: fmtCompactDate(r.date),
-                  total: fmtDuration(r.checkIn, r.checkOut),
-                  extra: r.extraMinutes ? `${Math.round((r.extraMinutes / 60) * 10) / 10}h` : '0h',
-                  workReport: r.dailyWorkReport.content,
-                })
-              }
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer transition-transform active:scale-95"
-              style={{
-                background: 'rgba(16,185,129,0.10)',
-                borderColor: 'rgba(16,185,129,0.28)',
-                color: 'var(--success-text)',
-              }}
-            >
-              <FileText size={10} aria-hidden="true" />
-              View Report
-            </button>
+        <div className="flex flex-col items-start gap-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <CheckoutTypeBadge type={r.checkoutType} />
+            {r.dailyWorkReport?.content && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedReport({
+                    date: fmtCompactDate(r.date),
+                    total: fmtDuration(r.checkIn, r.checkOut),
+                    extra: r.extraMinutes ? `${Math.round((r.extraMinutes / 60) * 10) / 10}h` : '0h',
+                    noWorkReason: r.noWorkReason || null,
+                    workReport: r.dailyWorkReport.content,
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer transition-transform active:scale-95"
+                style={{
+                  background: 'rgba(16,185,129,0.10)',
+                  borderColor: 'rgba(16,185,129,0.28)',
+                  color: 'var(--success-text)',
+                }}
+              >
+                <FileText size={10} aria-hidden="true" />
+                View Report
+              </button>
+            )}
+          </div>
+          {r.noWorkReason && (
+            <span className="text-[10px] line-clamp-1 max-w-[200px]" style={{ color: 'var(--text-secondary)' }}>
+              {r.noWorkReason}
+            </span>
           )}
         </div>
       ),
@@ -1422,6 +1323,21 @@ function EmployeeDailyReport() {
                 Worked: {selectedReport.total} · Extra: {selectedReport.extra}
               </span>
             </div>
+            {selectedReport.noWorkReason && (
+              <div
+                className="p-3 rounded-xl border text-xs"
+                style={{
+                  background: 'var(--warning-bg)',
+                  borderColor: 'var(--warning-border)',
+                  color: 'var(--warning-text)',
+                }}
+              >
+                <span className="font-bold uppercase tracking-wider block text-[10px] mb-1">
+                  No-Work Checkout Reason
+                </span>
+                {selectedReport.noWorkReason}
+              </div>
+            )}
             <p
               className="whitespace-pre-wrap p-3.5 rounded-xl border leading-relaxed"
               style={{
@@ -1451,5 +1367,5 @@ function EmployeeDailyReport() {
 }
 
 export default function DailyReportPage() {
-  return useIsAdmin() ? <AdminDailyReport /> : <EmployeeDailyReport />;
+  return useIsAttendanceAdmin() ? <AdminDailyReport /> : <EmployeeDailyReport />;
 }

@@ -35,7 +35,8 @@ function renderEmployeeStatusCardEmail(opts: {
   heading: string;
   subHeading: string;
   greetingName: string;
-  introHtml: string;
+  decisionByEmail: string;
+  categoryLower: string;
   badgeText: string;
   badgeBg: string;
   badgeColor: string;
@@ -97,7 +98,7 @@ function renderEmployeeStatusCardEmail(opts: {
                 Hi <strong>${esc(opts.greetingName)}</strong>,
               </p>
               <p style="margin:0 0 16px 0;font-size:13px;line-height:1.6;color:#334155;">
-                ${opts.introHtml}
+                This is an automated confirmation reply from management (<strong>${esc(opts.decisionByEmail)}</strong>). Your ${esc(opts.categoryLower)} in Workora HRMS has been updated.
               </p>
 
               <div style="margin-bottom:16px;">
@@ -206,7 +207,8 @@ export function renderRequestDecisionReplyEmail(params: {
     heading: `Your ${categoryLabel} Has Been ${isApproved ? 'Approved' : 'Rejected'}`,
     subHeading: params.title,
     greetingName: params.employeeName,
-    introHtml: `This is an automated confirmation reply from management (<strong>${esc(params.decisionByEmail)}</strong>). Your ${esc(categoryLabel.toLowerCase())} in Workora HRMS has been updated.`,
+    decisionByEmail: params.decisionByEmail,
+    categoryLower: categoryLabel.toLowerCase(),
     badgeText: statusLabel,
     badgeBg: isApproved ? '#ecfdf5' : '#fef2f2',
     badgeColor: isApproved ? '#065f46' : '#991b1b',

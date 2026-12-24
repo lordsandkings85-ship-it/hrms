@@ -479,8 +479,8 @@ export class LeaveService implements OnModuleInit {
     if (req.status !== 'pending') throw new BadRequestException('Leave request is already processed');
 
     const targetCompanyId = req.employee.companyId || companyId;
-    const year = req.startDate.getFullYear();
-    const month = req.startDate.getMonth() + 1;
+    const year = req.startDate.getUTCFullYear();
+    const month = req.startDate.getUTCMonth() + 1;
     const monthlyActive = await this.hasMonthlyBalance(req.employeeId, req.leaveTypeId, year);
     const reservedDays = isHalfDayCount(req.startDate, req.endDate, req.isHalfDay);
 
